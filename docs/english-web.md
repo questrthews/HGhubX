@@ -46,3 +46,20 @@ Native/frontend builds completed successfully. The existing custom backend suite
 Use **Change source** above browsing to search installed sources by English name, original name, host, or content type. Cards show the original name and hostname for disambiguation. Source switches use the same native source host and preserve per-source favorites/progress.
 
 English source labels are cached through the configured translator and shared with the native source picker. User-chosen native aliases take priority. Content descriptions use actual listed categories and a cached sample of at most six recent catalog entries. Checks run one source at a time, once per day; failures remain clearly marked. They never activate an inactive source or download media. A sample describes what was observed, not everything the source might contain.
+
+## Series downloads and generated English subtitles
+
+The English library has **Download whole series** on each title and **Download all saved titles** in Favorites and Downloads. Saved titles belong to the currently selected source. Batches persist in `download-batches.json`, read actual episode numbers, skip existing queued/completed episodes, and fill the bounded episode queue gradually. The Downloads page shows preparation progress and errors. **Stop adding episodes** stops further preparation; already queued episodes retain their individual Cancel buttons. Interrupted active downloads need Retry; episodes still queued resume on restart. Switching sources through the English UI requires finishing or cancelling queued downloads and stopping active batches; an externally changed source pauses batch preparation.
+
+**Create English subtitles** first downloads the episode when necessary, then runs local speech recognition and sends transcript text to the configured translator (including the existing Ollama server). This generates timed WebVTT captions, not dubbed audio. The player shows **English CC** when captions are ready, for live playback of the same episode and offline playback. Downloads offers a separate subtitle-file link. Processing status and retry errors appear beside each download. Subtitles are approximate machine output; recognition quality depends on the audio. Processing runs one episode at a time, uses CPU int8 by default, and can be slower than playback.
+
+Install the optional local speech dependency from the repository root:
+
+```powershell
+python -m venv runtime.local/whisper
+runtime.local/whisper/Scripts/python.exe -m pip install -r scripts/requirements-whisper.txt
+```
+
+The first transcription downloads the multilingual `small` model to ignored `runtime.local/whisper-models`. This machine already has the dependency and model installed. `HGHUB_WHISPER_PYTHON` overrides the Python executable; `HGHUB_WHISPER_MODEL` overrides the model name or local model path. The recognition process reads only the local downloaded file. Transcripts, translation checkpoints and `english.vtt` remain beside `video.mp4`. Transcript translation resumes after restart, and subtitle processing failure leaves the video intact. Audio decoding is pinned to PyAV 16.1.0 because newer PyAV removed an argument used by faster-whisper 1.2.1.
+
+Verification used generated speech and isolated library fixtures: Whisper transcription, timed WebVTT output, Ollama translation, episode-number preservation, batch deduplication, stopping, source separation and persisted queue restoration passed. No user catalog or video was used for these checks.

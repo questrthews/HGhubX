@@ -10,9 +10,9 @@ type Drag = {
   origin: number; target: number; playing: boolean; active: boolean; absolute: boolean;
 };
 
-export default function Player({ url, sourceId = url.startsWith("/offline/") ? "offline" : "stream", onProgress, start = 0,
+export default function Player({ url, subtitles, sourceId = url.startsWith("/offline/") ? "offline" : "stream", onProgress, start = 0,
   autoPlay = false, onPrepareNext, onEnded, onRefreshSource }: {
-  url: string; sourceId?: string; onProgress?: (t: number, dur: number) => void; start?: number;
+  subtitles?: string; url: string; sourceId?: string; onProgress?: (t: number, dur: number) => void; start?: number;
   autoPlay?: boolean; onPrepareNext?: () => void; onEnded?: () => void;
   onRefreshSource?: (reason: "network" | "media") => Promise<string>;
 }) {
@@ -44,6 +44,11 @@ export default function Player({ url, sourceId = url.startsWith("/offline/") ? "
   const [duration, setDuration] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
+  const [captions, setCaptions] = useState(true);
+  useEffect(() => {
+    const track=ref.current?.textTracks[0];
+    if(track) track.mode=captions ? "showing" : "disabled";
+  },[subtitles,captions]);
   const [preview, setPreview] = useState<{ target: number; precision: number } | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
@@ -326,7 +331,7 @@ export default function Player({ url, sourceId = url.startsWith("/offline/") ? "
           onError={() => {
             if (!hlsRef.current) recover.current(ref.current!.error?.code === 2 ? "network" : "media");
           }}
-        />
+        >{subtitles && <track key={subtitles} kind="subtitles" src={subtitles} srcLang="en" label="English (generated)" default />}</video>
         <div className="video-gesture" aria-label="Drag left or right to scrub video"
           onPointerDown={(event) => begin(event)} onPointerMove={move}
           onPointerUp={(event) => end(event)} onPointerCancel={(event) => end(event, true)}
@@ -356,6 +361,7 @@ export default function Player({ url, sourceId = url.startsWith("/offline/") ? "
         </div>
         <div className="video-buttons">
           <button onClick={toggle}>{playing ? "Pause" : "Play"}</button>
+          {subtitles && <button aria-pressed={captions} onClick={()=>setCaptions(!captions)}>English CC {captions ? "on" : "off"}</button>}
           <button aria-label="Back 10 seconds" disabled={!seekable} onClick={() => seek(ref.current!.currentTime - 10, true)}>−10s</button>
           <button aria-label="Forward 10 seconds" disabled={!seekable} onClick={() => seek(ref.current!.currentTime + 10, true)}>+10s</button>
           <span className="video-time">{time(position)} / {time(duration)}</span>

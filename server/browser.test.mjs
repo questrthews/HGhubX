@@ -145,6 +145,8 @@ test("English UI: responsive browsing, translation, favorites and selected episo
             : a.action === "play"
               ? { video_url: "" }
               : { items: [video], pagination: { pages: 1 } };
+      } else if (u.pathname === "/api/download-batches") {
+        data = [];
       } else if (u.pathname === "/api/downloads") {
         if (req.method() === "POST")
           jobs.push({

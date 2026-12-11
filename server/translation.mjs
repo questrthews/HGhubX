@@ -81,12 +81,12 @@ export class Translator {
         !!this.env.HGHUB_TRANSLATOR && this.env.HGHUB_TRANSLATOR !== "off",
     };
   }
-  translate(text, language = "English") {
+  translate(text, language = "English", force = false) {
     if (typeof text !== "string" || text.length > 12000)
       return Promise.reject(Error("Text is too long"));
     if (
       !text.trim() ||
-      (!/[\u3400-\u9fff]/.test(text) && language === "English")
+      (!force && !/[\u3400-\u9fff]/.test(text) && language === "English")
     )
       return Promise.resolve(text);
     const s = this.status();

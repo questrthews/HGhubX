@@ -30,7 +30,7 @@ export class Library {
       this.jobs = JSON.parse(fs.readFileSync(this.file, "utf8"));
     } catch {}
     for (const j of this.jobs)
-      if (["queued", "downloading", "converting"].includes(j.status)) {
+      if (["downloading", "converting"].includes(j.status)) {
         j.status = "failed";
         j.error = "Server restarted; retry this download";
       }

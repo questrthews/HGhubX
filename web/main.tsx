@@ -46,6 +46,7 @@ type Job = {
   bytes: number;
   error?: string;
   transcoded?: boolean;
+  subtitles?: {status: string; done?: number; total?: number; error?: string};
   sourceId?: string;
   position?: number;
   duration?: number;
@@ -89,6 +90,22 @@ function translated(text: string) {
     pending.set(text, p);
   }
   return p;
+}
+function BatchStatus() {
+  const [items,setItems] = useState<any[]>([]);
+  const [error,setError] = useState("");
+  useEffect(() => {
+    let alive=true;
+    const refresh=()=>api<any[]>("/api/download-batches").then(v=>{if(alive)setItems(v);}).catch(e=>{if(alive)setError(String(e.message));});
+    void refresh();const timer=setInterval(refresh,3000);
+    return ()=>{alive=false;clearInterval(timer);};
+  },[]);
+  return <div aria-live="polite">{error && <p className="error">{error}</p>}{items.map(b=><p key={b.key}>
+    Batch: {b.status} · {b.cursor}/{b.ids.length} titles prepared · {b.queued} episodes queued · {b.skipped} already present
+    {b.errors.length > 0 && ` · ${b.errors.length} titles could not be read; queue those again to retry`}
+    {b.error && ` · ${b.error}`}
+    {["queued","waiting-source"].includes(b.status) && <button onClick={()=>api("/api/download-batches",{stop:b.key}).catch(e=>setError(e.message))}>Stop adding episodes</button>}
+  </p>)}</div>;
 }
 function Text({
   text = "",
@@ -364,6 +381,16 @@ function App() {
       tell(e);
     }
   }
+  async function startBatch(saved = false) {
+    try {
+      await api("/api/download-batches", saved ? {saved:true} : {id:detail?.id});
+      setNotice(saved ? "Saved titles added to the batch queue" : "Whole series added to the batch queue");
+    } catch(e) {tell(e);}
+  }
+  async function makeSubtitles(job: Job) {
+    try { await api(`/api/subtitles/${job.key}`, {}); setJobs(await api("/api/downloads")); setNotice("English subtitles queued"); }
+    catch(e) {tell(e);}
+  }
   async function download(episodes: number[]) {
     if (!detail) return;
     setError("");
@@ -526,6 +553,7 @@ function App() {
                 key={offline.id}
                 sourceId={`${offline.id}:${offline.ep}`}
                 url={`/offline/${offline.key}`}
+                subtitles={jobs.find(j=>j.key===offline.key)?.subtitles?.status === "complete" ? `/api/subtitles/${offline.key}` : undefined}
                 autoPlay={continuePlayback}
                 onEnded={() => {
                   const next = jobs.find((job) => (job.sourceId || "legacy") === (offline.sourceId || "legacy") && job.id === offline.id && job.ep === offline.ep + 1 && job.status === "complete");
@@ -593,6 +621,15 @@ function App() {
                 <button onClick={() => download([episode])}>
                   Download episode
                 </button>
+                <button onClick={() => startBatch()}>Download whole series</button>
+                <button onClick={async () => {
+                  try {
+                    const job = await api<Job>("/api/downloads", {id:detail.id, ep:episode, title:detail.title, quality:"auto"});
+                    if(job.status === "complete") await makeSubtitles(job);
+                    else { await api(`/api/subtitle-requests/${job.key}`, {}); setNotice("Downloading this episode, then generating English subtitles"); }
+                    setJobs(await api("/api/downloads"));
+                  } catch(e) {tell(e);}
+                }}>Create English subtitles</button>
                 <small>Downloads automatically choose the best available source.</small>
               </div>
               {playLoading && (
@@ -604,6 +641,7 @@ function App() {
                     key={detail.id}
                     sourceId={`${detail.id}:${loadedEpisode}`}
                     url={stream}
+                    subtitles={(() => {const j=jobs.find(j=>j.sourceId===sourceScope && j.id===detail.id && j.ep===loadedEpisode && j.subtitles?.status==="complete");return j ? `/api/subtitles/${j.key}` : undefined;})()}
                     autoPlay={continuePlayback}
                     onPrepareNext={() => {
                       if (loadedEpisode === episode && episode < (detail.episode_count || detail.total_episodes || 1))
@@ -668,6 +706,7 @@ function App() {
           )}
           {["browse", "favorites", "history"].includes(tab) && !detail && (
             <>
+              {tab === "favorites" && <button disabled={!shared.favs.length} onClick={() => startBatch(true)}>Download all saved titles</button>}
               <div className="toolbar">
                 <h1>
                   {tab === "favorites"
@@ -868,6 +907,8 @@ function App() {
           {tab === "downloads" && (
             <>
               <h1>Downloads</h1>
+              <button disabled={!shared.favs.length} onClick={() => startBatch(true)}>Download all saved titles</button>
+              <BatchStatus />
               <p className="muted">
                 Files are stored on the Windows server. Downloads automatically
                 choose the best available source. HEVC playback depends on your device.
@@ -882,9 +923,13 @@ function App() {
                   </p>
                   <progress max="100" value={j.progress} />
                   {j.error && <p className="error">{j.error}</p>}
+                  {j.subtitles && <p>English subtitles: {j.subtitles.status}{j.subtitles.total ? ` · ${j.subtitles.done || 0}/${j.subtitles.total}` : ""}</p>}
+                  {j.subtitles?.error && <p className="error">{j.subtitles.error}</p>}
                   <div className="toolbar">
                     {j.status === "complete" ? (
                       <>
+                        {j.subtitles?.status !== "complete" && <button disabled={["queued","transcribing","translating","waiting-download"].includes(j.subtitles?.status || "")} onClick={() => makeSubtitles(j)}>Create English subtitles</button>}
+                        {j.subtitles?.status === "complete" && <a className="button" href={`/api/subtitles/${j.key}`} download="english.vtt">Save English subtitles</a>}
                         <button onClick={() => { setContinuePlayback(false); setOffline(j); }}>
                           Play offline copy
                         </button>

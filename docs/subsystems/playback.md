@@ -238,3 +238,5 @@ CSS 横屏到系统横屏、自动旋转回合和退出时的列表重锚；Wind
 ## 家庭网页播放
 
 保留的 `web/Player.tsx` 负责家庭网页触控细调、暂停意图、全屏和有界恢复，`web/playback.ts` 只缓存当前集与下一集，预备可识别 HLS 清单而不下载下一集分片。媒体经私有桥复用原生媒体引擎，离线文件由家庭服务处理 Range 请求。公共 MP4 与短 HLS 的本机核验不代表旧来源的视觉损坏已修复，也不替代 iPad 实机核验。
+
+家庭网页版 `web/Player.tsx` 支持同源 WebVTT 生成字幕与 English CC 开关；字幕绑定当前下载文件键或相同源/作品/集号，直播与离线播放器使用同一轨道组件。识别与翻译由 `server/subtitles.mjs`、`scripts/transcribe.py` 在下载完成后串行执行，原视频保持不变。安装、失败与重启语义见 [家庭网页版](../english-web.md#series-downloads-and-generated-english-subtitles)。

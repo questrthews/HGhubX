@@ -48,7 +48,7 @@ test("queue deduplicates, validates, cancels and recovers interrupted jobs", () 
     const j2 = lib.add({ id: 1, ep: 1 });
     assert.notEqual(j2.key, j.key);
     const recovered = new Library(dir, { minFreeGB: 0 });
-    assert.equal(recovered.jobs.find((x) => x.key === j2.key).status, "failed");
+    assert.equal(recovered.jobs.find((x) => x.key === j2.key).status, "queued");
     lib.remove(j.key);
     assert.equal(lib.jobs.length, 1);
   } finally {

@@ -251,3 +251,5 @@
 | 2026-12-11 | 源导入剪贴板 | 原生粘贴按钮提示为空，但浏览器剪贴板存在文本 | 原生读取返回 null 被直接转为空字符串，未执行浏览器回退 | 空的原生读取也尝试浏览器；失败聚焦文本框并支持用户直接粘贴 | `src/shared/lib/clipboard.ts`、`SourceManager.tsx`、`SourceOnboarding.tsx`；临时隔离核验旧版失败及修复后结果，常驻回归待核实 |
 
 | 2026-12-11 | 家庭多源可发现性 | 网页切源藏在设置中，中文源名无法区分来源，用户误以为均为同类短剧 | 缺少主导航快捷入口及与实际目录相符的源概览 | 快捷切源使用共享英语标签并保留原名/主机名；说明基于真实分类和有时限的小样本，检查不得切换活动源 | `web/Sources.tsx`、`server/source-profiles.mjs`、`source/overview.rs`；临时浏览器及实际目录核验，常驻回归待核实 |
+
+- 2026-12-11: Optional local speech dependencies must be exercised with generated audio after installation; successful imports alone miss decoder API incompatibilities. `scripts/requirements-whisper.txt` pins the verified PyAV/faster-whisper pair. Batch preparation reads actual episode IDs and persists separately from the bounded transfer queue; targeted isolated verification recorded in the household edition guide.

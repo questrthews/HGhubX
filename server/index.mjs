@@ -10,6 +10,8 @@ import { catalog as sourceCatalog, playback, resource, bridge, isHLS, segmentPat
 import { request } from "./network.mjs";
 import { Library } from "./library.mjs";
 import { Translator } from "./translation.mjs";
+import { Subtitles } from "./subtitles.mjs";
+import { Batches } from "./batches.mjs";
 import { SourceProfiles } from "./source-profiles.mjs";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const dir = path.resolve(
@@ -80,6 +82,14 @@ const library = new Library(path.join(dir, "downloads"), {
   fetchResource: resource,
   fetchToFile: saveMP4,
 });
+const subtitles = new Subtitles(library, translator);
+process.once("exit", () => subtitles.process?.kill());
+const batches = new Batches(dir, library, sourceCatalog);
+setInterval(() => {
+  void batches.tick().catch(() => {});
+  void library.pump(playback).catch(() => {});
+  void subtitles.tick().catch(() => {});
+}, 2000).unref();
 const mediaKey = () => {
   for (const [key, expiry] of mediaTokens)
     if (expiry < Date.now()) mediaTokens.delete(key);
@@ -239,7 +249,7 @@ async function handler(req, res) {
         if (req.method === "POST") {
           const a = await body(req, 8 * 1024 * 1024);
           if (!["sourceImport", "sourceActivate"].includes(a.action)) throw Error("Unsupported source action");
-          if (library.active) throw Error("Wait for the current download before changing sources");
+          if (library.active || library.jobs.some(j=>j.status === "queued") || batches.items.some(b=>b.status === "queued")) throw Error("Finish or cancel queued downloads and stop the batch before changing sources");
           return json(res, 200, await sourceCatalog(a));
         }
         return json(res, 405, { error: "Method not allowed" });
@@ -317,6 +327,35 @@ async function handler(req, res) {
           return json(res, 405, { error: "Method not allowed" });
         return json(res, 200, state);
       }
+      if (u.pathname === "/api/download-batches") {
+        if (req.method === "GET") return json(res,200,batches.items);
+        if (req.method === "POST") {
+          const a=await body(req);
+          if (a.stop) {batches.stop(a.stop);return json(res,200,{ok:true});}
+          const sources=await syncScope();
+          if (!sources.activeSourceId || req.headers["x-hghub-source"] !== sources.activeSourceId) throw Error("The active source changed. Reload before starting a batch.");
+          return json(res,200,batches.add(a.saved ? [...state.favs] : [a.id],sources.activeSourceId,state.convertToHevc));
+        }
+        return json(res,405,{error:"Method not allowed"});
+      }
+      const subtitleRequest = /^\/api\/subtitle-requests\/([a-f0-9-]+)$/.exec(u.pathname);
+      if(subtitleRequest && req.method === "POST") {
+        const job=library.jobs.find(j=>j.key===subtitleRequest[1]);
+        if(!job)throw Error("Download not found");
+        if(!fs.existsSync(subtitles.python))throw Error("Whisper is not installed.");
+        if(!translator.status().configured)throw Error("Configure translation before generating English subtitles.");
+        if(job.status === "complete")subtitles.request(job);
+        else {job.subtitles={status:"waiting-download"};library.save();}
+        return json(res,200,{ok:true});
+      }
+      const subtitle = /^\/api\/subtitles\/([a-f0-9-]+)$/.exec(u.pathname);
+      if (subtitle) {
+        const job=library.jobs.find(j=>j.key===subtitle[1]);
+        if(!job)throw Error("Download not found");
+        if(req.method==="POST")return json(res,200,subtitles.request(job));
+        if(req.method==="GET" && job.subtitles?.status==="complete")return serveFile(req,res,path.join(library.dir,job.key,"english.vtt"),"text/vtt; charset=utf-8");
+        return json(res,404,{error:"Subtitles are not ready"});
+      }
       if (u.pathname === "/api/downloads") {
         if (req.method === "POST") {
           const a = await body(req);
@@ -340,7 +379,7 @@ async function handler(req, res) {
           if (!Number.isFinite(a.position) || a.position < 0 || !Number.isFinite(a.duration) || a.duration < 0) throw Error("Invalid playback position");
           j.position = a.position; j.duration = a.duration; library.save();
         } else if (job[2] === "/cancel" && req.method === "POST") library.cancel(job[1]);
-        else if (!job[2] && req.method === "DELETE") library.remove(job[1]);
+        else if (!job[2] && req.method === "DELETE") { if(subtitles.active === job[1]) throw Error("Wait for subtitle processing before deleting this file."); library.remove(job[1]); }
         else return json(res, 405, { error: "Method not allowed" });
         return json(res, 200, { ok: true });
       }

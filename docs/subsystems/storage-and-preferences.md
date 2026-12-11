@@ -245,3 +245,5 @@ pnpm test:playback --scenarios tv
 家庭分支首次打开原生界面默认使用内置英语；已有语言选择继续优先，基准字典仍为简体中文。
 
 家庭源资料缓存按源 ID 与原名匹配；原名变化使旧资料失效。共享英语名不会覆盖原生自定义别名、源清单或签名。原生页面读取本地资料后仅刷新显示，不更改收藏、分组和观看状态。
+
+家庭网页版的批量下载计划保存在本地资料目录 `download-batches.json`，与 `downloads/library.json` 的有界单集队列分离；`server/batches.mjs` 按源 ID 恢复计划并保留真实集号。生成字幕的识别结果、翻译断点与 WebVTT 放在下载文件的 UUID 子目录。取消计划只停止继续加入任务，不删除既有文件。操作与重启语义见 [家庭网页版](../english-web.md#series-downloads-and-generated-english-subtitles)。
