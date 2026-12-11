@@ -2422,6 +2422,8 @@
     "update.versionInfoCopied": "Version info copied",
     "update.view": "View",
     "update.viewNow": "View Now",
-    "update.willVerifyAutomaticallyAfterDownload": "Will verify automatically after download"
+    "update.willVerifyAutomaticallyAfterDownload": "Will verify automatically after download",
+    "error.webBridgeFailed": "The local web connection failed. Restart HGhubX.",
+    "error.webCommandUnsupported": "This action is unavailable in the web edition."
   }
 }

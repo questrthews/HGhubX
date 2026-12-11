@@ -2422,6 +2422,8 @@
     "update.versionInfoCopied": "版本資訊已複製",
     "update.view": "檢視",
     "update.viewNow": "立即檢視",
-    "update.willVerifyAutomaticallyAfterDownload": "下載完成後將自動驗證"
+    "update.willVerifyAutomaticallyAfterDownload": "下載完成後將自動驗證",
+    "error.webBridgeFailed": "本機網頁連線失敗，請重新啟動 HGhubX。",
+    "error.webCommandUnsupported": "網頁版不支援此操作。"
   }
 }

@@ -1,3 +1,5 @@
+#[cfg(desktop)]
+mod web_bridge;
 mod api;
 mod apple_proxy;
 mod authors;
@@ -650,6 +652,8 @@ pub fn run() {
         })
         .setup(|app| {
             source::browser_fetch::bind_app(app.handle().clone());
+            #[cfg(desktop)]
+            web_bridge::start(app.handle().clone());
             #[cfg(all(desktop, not(target_env = "ohos")))]
             {
                 use tauri_plugin_deep_link::DeepLinkExt;
@@ -752,6 +756,10 @@ pub fn run() {
                     let _ = webview;
                 })
                 .on_navigation(|webview, url| {
+                    #[cfg(desktop)]
+                    if webview.label() == "english-library" {
+                        return web_bridge::library_navigation_allowed(url);
+                    }
                     if source::browser_fetch::is_browser_fetch_label(webview.label()) {
                         return source::browser_fetch::allow_webview_navigation(webview.label(), url);
                     }
@@ -853,7 +861,8 @@ pub fn run() {
                 responder.respond(resp);
             });
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler({
+            let handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
             api::platform::app_boot,
             media_http_origin,
             media_stats::media_rx_bytes,
@@ -1019,7 +1028,14 @@ pub fn run() {
             i18n_packs::commands::i18n_list_installed,
             i18n_packs::commands::i18n_read_pack,
             i18n_packs::commands::i18n_remove_pack,
-        ])
+        ];
+            move |invoke: tauri::ipc::Invoke<tauri::Wry>| {
+                if invoke.message.webview_ref().label() == "english-library" {
+                    invoke.resolver.reject(i18n_err::key("error.webCommandUnsupported"));
+                    true
+                } else { handler(invoke) }
+            }
+        })
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
     #[cfg(target_os = "ios")]

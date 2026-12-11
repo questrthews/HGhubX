@@ -2422,6 +2422,8 @@
     "update.versionInfoCopied": "版本信息已复制",
     "update.view": "查看",
     "update.viewNow": "立即查看",
-    "update.willVerifyAutomaticallyAfterDownload": "下载完成后将自动校验"
+    "update.willVerifyAutomaticallyAfterDownload": "下载完成后将自动校验",
+    "error.webBridgeFailed": "本地网页连接失败，请重启 HGhubX。",
+    "error.webCommandUnsupported": "网页版不支持此操作。"
   }
 }

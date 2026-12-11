@@ -117,3 +117,7 @@ node scripts/check-shell-purity.mjs
 标准版 [CI](../../.github/workflows/ci.yml) 在前端校验里独立检查 v1 的 [SDK 类型声明](../../sdk/source-plugin/v1/index.d.ts)。
 作者预检和离线示例的打包流程见[开发指南](../source-plugins/README.md#3-预检打包和导入)；
 预检不执行第三方代码，运行时兼容性仍由客户端导入与相应功能验证。
+
+## 家庭网页版适配
+
+可选的 `scripts/start-english.mjs` 启动原生应用与 Node 家庭网页服务；`src-tauri/src/web_bridge.rs` 仅在启动器提供临时能力令牌时绑定 `127.0.0.1:17652`。它只分派明确列出的目录读取、源导入及激活操作；导入复用既有验签、存储及 QuickJS 沙箱。网页版不执行插件代码，账号登录与交互式站点验证仍由原生窗口完成。导入不会自动激活，用户须选择源。

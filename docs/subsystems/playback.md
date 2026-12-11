@@ -234,3 +234,7 @@ CSS 横屏到系统横屏、自动旋转回合和退出时的列表重锚；Wind
 `tv` 场景入口是 `scripts/test-tv-remote.mjs`（mock Tauri IPC、真实 TV bootstrap，含 `picture-enhancement-tv-stacking` 验证 TV 端 `isolate` 分层、`/seg` `crossOrigin="anonymous"` 与增强画布持续出帧）。视口 resize 后
 必须等焦点提交并断言 `activeElement` 命中目标控件（未命中重试一次），再读焦点派生样式；
 不得在与 resize 同一次 evaluate 里同步断言 `:focus` 样式。
+
+## 家庭网页播放
+
+保留的 `web/Player.tsx` 负责家庭网页触控细调、暂停意图、全屏和有界恢复，`web/playback.ts` 只缓存当前集与下一集，预备可识别 HLS 清单而不下载下一集分片。媒体经私有桥复用原生媒体引擎，离线文件由家庭服务处理 Range 请求。公共 MP4 与短 HLS 的本机核验不代表旧来源的视觉损坏已修复，也不替代 iPad 实机核验。

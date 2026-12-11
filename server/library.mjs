@@ -1,0 +1,321 @@
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+import { spawn } from "node:child_process";
+import { request } from "./network.mjs";
+export class Library {
+  constructor(
+    dir,
+    {
+      quotaGB = 20,
+      minFreeGB = 1,
+      ffmpeg = "ffmpeg",
+      ffprobe = "ffprobe",
+      fetchResource = request,
+      fetchToFile,
+    } = {},
+  ) {
+    this.dir = dir;
+    fs.mkdirSync(dir, { recursive: true });
+    this.file = path.join(dir, "library.json");
+    this.quota = quotaGB * 1024 ** 3;
+    this.minFree = minFreeGB * 1024 ** 3;
+    this.ffmpeg = ffmpeg;
+    this.ffprobe = ffprobe;
+    this.fetchResource = fetchResource;
+    this.fetchToFile = fetchToFile;
+    this.jobs = [];
+    this.active = null;
+    try {
+      this.jobs = JSON.parse(fs.readFileSync(this.file, "utf8"));
+    } catch {}
+    for (const j of this.jobs)
+      if (["queued", "downloading", "converting"].includes(j.status)) {
+        j.status = "failed";
+        j.error = "Server restarted; retry this download";
+      }
+    this.save();
+  }
+  save() {
+    fs.writeFileSync(this.file + ".tmp", JSON.stringify(this.jobs));
+    fs.renameSync(this.file + ".tmp", this.file);
+  }
+  used() {
+    let n = 0;
+    for (const j of this.jobs) {
+      const d = path.join(this.dir, j.key);
+      if (fs.existsSync(d))
+        for (const f of fs.readdirSync(d))
+          n += fs.statSync(path.join(d, f)).size;
+    }
+    return n;
+  }
+  room(extra = 0) {
+    const s = fs.statfsSync(this.dir);
+    if (
+      this.used() + extra > this.quota ||
+      s.bavail * s.bsize - extra < this.minFree
+    )
+      throw Error("Download storage limit or minimum free space reached");
+  }
+  add({ id, ep, title, quality = "auto", convertToHevc = false, sourceId = "legacy" }) {
+    if (
+      !Number.isSafeInteger(id) ||
+      id < 1 ||
+      !Number.isSafeInteger(ep) ||
+      ep < 1 ||
+      ep > 100000
+    )
+      throw Error("Invalid episode");
+    if (!["auto", "standard", "hevc"].includes(quality)) throw Error("Invalid quality");
+    const existing = this.jobs.find(
+      (j) =>
+        j.sourceId === sourceId &&
+        j.id === id &&
+        j.ep === ep &&
+        (j.quality === quality || (quality === "auto" && j.quality === "hevc")) &&
+        !["failed", "cancelled"].includes(j.status),
+    );
+    if (existing) return existing;
+    if (this.jobs.filter((j) => j.status === "queued").length >= 100)
+      throw Error("Queue is full");
+    this.room();
+    const j = {
+      key: crypto.randomUUID(),
+      id,
+      ep,
+      title: String(title || `Video ${id}`).slice(0, 200),
+      quality,
+      sourceId,
+      convertToHevc: convertToHevc === true,
+      status: "queued",
+      bytes: 0,
+      progress: 0,
+      created: Date.now(),
+    };
+    this.jobs.push(j);
+    this.save();
+    return j;
+  }
+  cancel(key) {
+    const j = this.jobs.find((j) => j.key === key);
+    if (!j) throw Error("Download not found");
+    if (j.status === "complete")
+      throw Error("Use delete for completed downloads");
+    j.status = "cancelled";
+    if (this.active?.key === key) {
+      this.active.controller.abort();
+      this.active.process?.kill();
+    } else
+      fs.rmSync(path.join(this.dir, key), { recursive: true, force: true });
+    this.save();
+  }
+  remove(key) {
+    if (this.active?.key === key)
+      throw Error("Cancel and wait before deleting");
+    this.jobs = this.jobs.filter((j) => j.key !== key);
+    fs.rmSync(path.join(this.dir, key), { recursive: true, force: true });
+    this.save();
+  }
+  async pump(getPlayback) {
+    if (this.active) return;
+    const j = this.jobs.find((j) => j.status === "queued");
+    if (!j) return;
+    this.active = { key: j.key, controller: new AbortController() };
+    const signal = this.active.controller.signal;
+    const dir = path.join(this.dir, j.key);
+    fs.mkdirSync(dir, { recursive: true });
+    try {
+      j.status = "downloading";
+      this.save();
+      const info = await getPlayback(j.id, j.ep, j.sourceId);
+      let url =
+        j.quality !== "standard"
+          ? info.video_url_hevc || info.video_url
+          : info.video_url;
+      if (!url) throw Error("No stream is available for this episode. Sign in to the video service in Settings, or try another episode.");
+      const get = async (u, max = 32 * 1024 * 1024) =>
+        this.fetchResource(u, {
+          signal,
+          max,
+          onChunk: (c) => {
+            this.room(c.length);
+            j.bytes += c.length;
+          },
+        });
+      let inputFile = "local.m3u8";
+      if (/\.mp4(?:\?|$)/i.test(url) && this.fetchToFile) {
+        inputFile = "source.mp4";
+        await this.fetchToFile(url, path.join(dir, inputFile), { signal, onChunk: c => { this.room(c.length); j.bytes += c.length; } });
+      } else {
+      let response;
+      try {
+        response = await get(url, 2 * 1024 * 1024);
+        if (!response.bytes.toString().trimStart().startsWith("#EXTM3U"))
+          throw Error("This download requires an HLS playlist");
+      } catch (error) {
+        if (signal.aborted || j.quality !== "auto" || !info.video_url || url === info.video_url) throw error;
+        response = await get(info.video_url, 2 * 1024 * 1024);
+      }
+      let text = response.bytes.toString();
+      if (!text.trimStart().startsWith("#EXTM3U"))
+        throw Error("This download requires an HLS playlist");
+      for (let depth = 0; text.includes("#EXT-X-STREAM-INF"); depth++) {
+        if (depth > 3) throw Error("Playlist nesting limit");
+        const lines = text.split(/\r?\n/);
+        const variants = [];
+        for (let i = 0; i < lines.length; i++)
+          if (lines[i].startsWith("#EXT-X-STREAM-INF")) {
+            if (/AUDIO=|SUBTITLES=/.test(lines[i]))
+              throw Error(
+                "Separate audio/subtitle renditions are not yet supported",
+              );
+            const uri = lines
+              .slice(i + 1)
+              .find((l) => l.trim() && !l.startsWith("#"));
+            if (uri)
+              variants.push({
+                url: new URL(uri, response.url).href,
+                rate: Number(/BANDWIDTH=(\d+)/.exec(lines[i])?.[1] || 0),
+                pixels: (() => {
+                  const size = /RESOLUTION=(\d+)x(\d+)/.exec(lines[i]);
+                  return size ? Number(size[1]) * Number(size[2]) : 0;
+                })(),
+              });
+          }
+        variants.sort((a, b) => b.pixels - a.pixels || b.rate - a.rate);
+        if (!variants[0]) throw Error("Empty master playlist");
+        response = await get(variants[0].url, 2 * 1024 * 1024);
+        text = response.bytes.toString();
+      }
+      if (!text.includes("#EXT-X-ENDLIST"))
+        throw Error("Live streams cannot be downloaded");
+      if (/#EXT-X-(BYTERANGE|GAP|PART|PRELOAD-HINT|SESSION-KEY)/.test(text))
+        throw Error("Unsupported HLS layout");
+      const lines = text.split(/\r?\n/);
+      const total = lines.filter((l) => l.trim() && !l.startsWith("#")).length;
+      let done = 0;
+      let seq = 0;
+      const resources = new Map();
+      const save = async (uri, extension) => {
+        const u = new URL(uri, response.url).href;
+        if (resources.has(u)) return resources.get(u);
+        const filename = `part-${seq++}.${extension}`;
+        const r = await get(u);
+        fs.writeFileSync(path.join(dir, filename), r.bytes);
+        resources.set(u, filename);
+        return filename;
+      };
+      const out = [];
+      for (const line of lines) {
+        if (signal.aborted) throw Error("Cancelled");
+        if (line.startsWith("#EXT-X-KEY")) {
+          if (
+            !/METHOD=(AES-128|NONE)(?:,|$)/.test(line) ||
+            (/KEYFORMAT=/.test(line) && !line.includes('KEYFORMAT="identity"'))
+          )
+            throw Error("Protected or unsupported encryption is not supported");
+        }
+        if (line.startsWith("#EXT-X-KEY") || line.startsWith("#EXT-X-MAP")) {
+          const m = /URI="([^"]+)"/.exec(line);
+          if (!m && !/^#EXT-X-KEY:METHOD=NONE\s*$/.test(line))
+            throw Error("Unsupported playlist resource URI");
+          out.push(
+            m
+              ? line.replace(
+                  m[0],
+                  `URI="${await save(m[1], line.startsWith("#EXT-X-KEY") ? "key" : "mp4")}"`,
+                )
+              : line,
+          );
+        } else if (line.trim() && !line.startsWith("#")) {
+          out.push(await save(line.trim(), "ts"));
+          j.progress = Math.round((++done / Math.max(1, total)) * 90);
+          this.save();
+        } else if (line.startsWith("#EXT") && /URI=|SERVER-URI=/.test(line))
+          throw Error("Unsupported external playlist resource");
+        else out.push(line);
+      }
+      fs.writeFileSync(path.join(dir, "local.m3u8"), out.join("\n"));
+      }
+      j.status = "converting";
+      this.save();
+      this.room(j.bytes);
+      const run = (executable, args) => new Promise((resolve, reject) => {
+        if (signal.aborted) return reject(Error("Cancelled"));
+        const child = spawn(executable, args, { cwd: dir, windowsHide: true, signal });
+        this.active.process = child;
+        let error = "", output = "", storageError;
+        const monitor = setInterval(() => {
+          try { this.room(); } catch (e) { storageError = e; child.kill(); }
+        }, 500);
+        child.stdout.on("data", (b) => { output = (output + b.toString()).slice(-1000); });
+        child.stderr.on("data", (b) => { error = (error + b.toString()).slice(-1000); });
+        child.on("error", (e) => {
+          clearInterval(monitor);
+          reject(Error(e.code === "ENOENT" ? "FFmpeg and FFprobe must be installed and on PATH." : e.message));
+        });
+        child.on("close", (code) => {
+          clearInterval(monitor);
+          if (storageError) reject(storageError);
+          else if (code === 0) resolve(output.trim());
+          else reject(Error(error || "Conversion cancelled or failed"));
+        });
+      });
+      let convert = false;
+      if (j.convertToHevc) {
+        const codec = await run(this.ffprobe, [
+          "-v", "error", "-protocol_whitelist", "file,crypto,data", ...(inputFile.endsWith(".m3u8") ? ["-allowed_extensions", "ALL"] : []),
+          "-i", inputFile, "-select_streams", "v:0",
+          "-show_entries", "stream=codec_name", "-of", "csv=p=0",
+        ]);
+        convert = codec.split(/\r?\n/).some((name) => name.trim() && name.trim() !== "hevc");
+      }
+      j.transcoded = convert;
+      this.save();
+      await run(
+          this.ffmpeg,
+          [
+            "-nostdin",
+            "-v",
+            "error",
+            "-protocol_whitelist",
+            "file,crypto,data",
+            ...(inputFile.endsWith(".m3u8") ? ["-allowed_extensions", "ALL"] : []),
+            "-i",
+            inputFile,
+            "-map",
+            "0:v?",
+            "-map",
+            "0:a?",
+            ...(convert ? [
+              "-c:v", "libx265", "-crf", "24", "-preset", "medium",
+              "-pix_fmt", "yuv420p", "-x265-params", "pools=4:frame-threads=2:log-level=error",
+              "-c:a", "copy", "-tag:v", "hvc1",
+            ] : ["-c", "copy", ...(j.convertToHevc ? ["-tag:v", "hvc1"] : [])]),
+            "-movflags",
+            "+faststart",
+            "-n",
+            "video.mp4",
+          ],
+      );
+      this.room();
+      if (signal.aborted) throw Error("Cancelled");
+      for (const f of fs.readdirSync(dir))
+        if (f !== "video.mp4") fs.rmSync(path.join(dir, f));
+      j.status = "complete";
+      j.progress = 100;
+      j.bytes = fs.statSync(path.join(dir, "video.mp4")).size;
+    } catch (e) {
+      if (j.status !== "cancelled") {
+        j.status = "failed";
+        j.error = e.message;
+      }
+      fs.rmSync(dir, { recursive: true, force: true });
+    } finally {
+      this.active = null;
+      this.save();
+      setImmediate(() => this.pump(getPlayback));
+    }
+  }
+}

@@ -6,7 +6,7 @@ import type {
   I18nRegistrySnapshot,
 } from "../api/api";
 
-export const DEFAULT_LOCALE = "zh-CN";
+export const DEFAULT_LOCALE = "en";
 export const DEFAULT_FALLBACK_LOCALE = "en";
 export const BUILTIN_LOCALE = "zh-CN";
 export const BUILTIN_LOCALES = ["zh-CN", "zh-TW", "en"] as const;

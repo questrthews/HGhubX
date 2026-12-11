@@ -54,7 +54,12 @@
     "android:tv:init": "node scripts/build-android-tv.mjs --android-init",
     "android:tv:build": "node scripts/build-android-tv.mjs --android-build",
     "test:posts-tabs": "node scripts/test-posts-tabs.mjs",
-    "test:category-hitbox": "node scripts/test-category-hitbox.mjs"
+    "test:category-hitbox": "node scripts/test-category-hitbox.mjs",
+    "web:build": "tsc -p tsconfig.web.json && vite build --config vite.web.config.ts",
+    "web:start": "node server/index.mjs",
+    "english:start": "node scripts/start-english.mjs",
+    "test:web": "node --test server/translation.test.mjs server/network.test.mjs server/download.test.mjs server/security.test.mjs server/playback-cache.test.mjs",
+    "test:web:browser": "node --test server/browser.test.mjs"
   },
   "dependencies": {
     "@material/material-color-utilities": "0.4.0",

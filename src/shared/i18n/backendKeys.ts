@@ -4,6 +4,8 @@
 import { N_ } from "./packs";
 
 export const BACKEND_I18N_KEYS = [
+  N_("error.webBridgeFailed"),
+  N_("error.webCommandUnsupported"),
   N_("app.failedToReadFile"),
   N_("diag.adviceAndroidPrivateDns"),
   N_("diag.adviceChangeDnsRestart"),

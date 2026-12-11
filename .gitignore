@@ -35,3 +35,7 @@ docs/API.md
 
 # Agent instructions: AGENTS.md is tracked. Keep machine-local variants out.
 AGENTS.local.md
+
+# Local household web build and settings
+dist-web/
+runtime.local/

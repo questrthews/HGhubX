@@ -192,3 +192,7 @@ node scripts/test-ios-native-media.mjs
 单元测试覆盖重试终止、代理缓存键、DNS 回退、`host.fetch`/`host.crypto`、401/403 错误传播、
 按需封面解密、Range、嵌套清单和脱敏。联网测试标记为 `#[ignore]`，需要显式环境变量；
 浏览器脚本使用本地 fixture，不证明真实 CDN 或系统代理环境。
+
+## 家庭网页版媒体桥
+
+`web_bridge.rs` 的私有回环适配器仅接受启动器临时令牌，拒绝浏览器 Origin、重复请求头和未知路由；复用 `media::handle_body` 与 `media_range::open_stream_segment`，沿用源请求头、重定向和 DNS 策略。可移植的流式媒体辅助函数在桌面编译，避免 Windows 网页版将整部 MP4 缓存在 Node 内存。HTTP 请求头和请求体读取有超时；长视频使用既有分块传输与 Range 语义，不设置整片固定总时限。浏览器只能访问家庭服务的既定媒体路由。
