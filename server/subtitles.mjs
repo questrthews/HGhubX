@@ -5,9 +5,10 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { extractEmbedded } from "./embedded-subtitles.mjs";
 import { isEnglishSubtitle } from "./translation.mjs";
+import { prepareScript, scriptGroups } from "./script-layout.mjs";
 import { subtitleEvidence } from "./subtitle-evidence.mjs";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const running = ["queued", "transcribing", "reading-subtitles", "reconciling", "translating", "reading-embedded"];
+const running = ["queued", "transcribing", "reading-subtitles", "reconciling", "translating", "reading-embedded", "polishing", "reading-story"];
 const stamp = n => {
   const ms = Math.max(0, Math.round(n * 1000));
   return `${String(Math.floor(ms / 3600000)).padStart(2,"0")}:${String(Math.floor(ms / 60000) % 60).padStart(2,"0")}:${String(Math.floor(ms / 1000) % 60).padStart(2,"0")}.${String(ms % 1000).padStart(3,"0")}`;
@@ -33,7 +34,7 @@ export class Subtitles {
     this.active = null;
     this.python = env.HGHUB_WHISPER_PYTHON || path.join(root,"runtime.local","whisper", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
     for (const j of library.jobs) {
-      if (j.status === "complete" && (!j.subtitles || (j.subtitles.status === "complete" && j.subtitles.version !== 3))) j.subtitles = {status:"queued",done:0};
+      if (j.status === "complete" && (!j.subtitles || (j.subtitles.status === "complete" && j.subtitles.version !== 5) || (j.subtitles.status === "failed" && j.subtitles.pipelineVersion !== 5))) j.subtitles = {status:"queued",done:0,pipelineVersion:5};
       if (running.includes(j.subtitles?.status)) j.subtitles.status = "queued";
     }
   }
@@ -69,6 +70,7 @@ export class Subtitles {
     const job = this.library.jobs.find(j => j.status === "complete" && !j.organizing && j.subtitles?.status === "queued");
     if (!job) return;
     this.active = job.key;
+    job.subtitles.pipelineVersion=5;
     const dir = path.join(this.library.dir, job.key);
     const transcript = path.join(dir,"transcript.json"), optical = path.join(dir,"ocr.json");
     const embeddedFile=path.join(dir,"embedded.json");
@@ -96,34 +98,75 @@ export class Subtitles {
       } catch {warnings.push("OCR failed; using the available embedded/speech evidence. Reprocess after checking the OCR installation.");}
       if (!exists()) return;
       if (!Array.isArray(speech.segments) || !Array.isArray(ocr.segments)) throw Error("Invalid recognition output.");
-      const cues = subtitleEvidence(speech,ocr,embedded);
+      const cues = prepareScript(subtitleEvidence(speech,ocr,embedded));
       if (!cues.length) throw Error("Neither speech nor readable subtitle text was detected.");
-      const fingerprint = crypto.createHash("sha256").update(JSON.stringify({cues,translator:this.translator.status(),policy:"embedded-complete-english-v3"})).digest("hex");
-      let data = {version:3,fingerprint,cues};
+      let priorContinuity="";
+      const prior=this.library.jobs.filter(j=>j.key!==job.key && j.id===job.id && (j.sourceId || "legacy")===(job.sourceId || "legacy") && j.ep<job.ep && j.subtitles?.status==="complete" && j.subtitles.version===5).sort((a,b)=>b.ep-a.ep)[0];
+      if(prior) {
+        try {priorContinuity=readJson(path.join(this.library.dir,prior.key,"reconciled.json")).storyContext || "";}
+        catch {warnings.push("Earlier episode notes were unavailable; using this episode's complete script.");}
+      }
+      const fingerprint = crypto.createHash("sha256").update(JSON.stringify({cues,priorContinuity,translator:this.translator.status(),policy:"whole-script-scenes-cleanup-v5"})).digest("hex");
+      let data = {version:5,fingerprint,cues};
       if(fs.existsSync(checkpoint)) {
         const old = readJson(checkpoint);
-        if(old.version === 3 && old.fingerprint === fingerprint && old.cues?.length === cues.length) data = old;
+        if(old.version === 5 && old.fingerprint === fingerprint && old.cues?.length === cues.length) data = old;
       }
-      job.subtitles.status = "reconciling";
-      job.subtitles.total = data.cues.length;
+      job.subtitles.total = data.cues.length * 2;
       job.subtitles.warnings = warnings;
       job.subtitles.evidence = {speech:speech.segments.length,ocr:ocr.segments.length,embedded:embedded.segments.length};
-      this.library.save();
+      if(!data.storyContext) {
+        job.subtitles.status="reading-story";this.library.save();
+        data.storyContext=await this.translator.storyContext(data.cues,priorContinuity);
+        if(!exists())return;
+        saveJson(checkpoint,data);
+      }
+      const scenes=scriptGroups(data.cues.map(c=>({id:c.id,sourceText:c.text,noise:c.noise})),{maxItems:12,maxCharacters:3600});
+      const sceneFor=new Map();
+      for(const scene of scenes)for(const line of scene)sceneFor.set(line.id,scene);
       for (let i=0;i<data.cues.length;i++) {
         if (!exists()) return;
-        const cue = data.cues[i];
-        if (!isEnglishSubtitle(cue.english)) {
-          const {english, ...evidence} = cue;
-          cue.english = await this.translator.reconcileSubtitle(evidence);
-          if(!isEnglishSubtitle(cue.english))throw Error("A subtitle cue was not translated into English. Generation stopped before publishing incomplete output.");
+        const cue=data.cues[i];
+        job.subtitles.status="reconciling";this.library.save();
+        if(!isEnglishSubtitle(cue.draft)) {
+          if(cue.noise.forceOmit)cue.draft="[no dialogue]";
+          else {
+            const {english,draft,polished,...evidence}=cue;
+            cue.draft=await this.translator.reconcileSubtitle({...evidence,storyContext:data.storyContext,sceneContext:sceneFor.get(cue.id)});
+          }
+          if(cue.draft === "[no dialogue]" && !cue.noise.allowOmit) {
+            cue.noise.reasons.push("recognition marked non-dialogue; check against scene context");cue.noise.allowOmit=true;
+          }
+          if(!isEnglishSubtitle(cue.draft))throw Error("A script cue was not translated into English; output was not published.");
+          if(!exists())return;
+          saveJson(checkpoint,data);
         }
-        if (!exists()) return;
-        saveJson(checkpoint,data);
-        job.subtitles.done = i+1; this.library.save();
+        job.subtitles.done=i+1;this.library.save();
+      }
+      const polishedScenes=scriptGroups(data.cues.map(c=>({id:c.id,english:c.draft,sourceText:c.text,noise:c.noise})),{maxItems:12,maxCharacters:4800});
+      let completed=0;
+      const byId=new Map(data.cues.map(c=>[c.id,c]));
+      for(let i=0;i<polishedScenes.length;i++) {
+        if(!exists())return;
+        const scene=polishedScenes[i];
+        if(!scene.every(l=>byId.get(l.id).polished && isEnglishSubtitle(byId.get(l.id).english))) {
+          job.subtitles.status="polishing";this.library.save();
+          const previous=polishedScenes[i-1]?.slice(-2).map(l=>l.english).join(" ") || "";
+          const next=polishedScenes[i+1]?.slice(0,2).map(l=>l.english).join(" ") || "";
+          const output=await this.translator.polishScene(scene,data.storyContext,previous,next);
+          if(!exists())return;
+          for(const line of output) {
+            const cue=byId.get(line.id);
+            cue.english=line.translation;cue.polished=true;cue.omitted=!!line.omit || line.translation === "[no dialogue]";
+          }
+          saveJson(checkpoint,data);
+        }
+        completed+=scene.length;
+        job.subtitles.done=data.cues.length+completed;this.library.save();
       }
       const embeddedCount=data.cues.filter(c=>c.source === "embedded").length;
       if(embeddedCount!==embedded.segments.length)throw Error("Embedded subtitle coverage is incomplete; output was not published.");
-      job.subtitles.coverage={embedded:embeddedCount,translated:data.cues.filter(c=>isEnglishSubtitle(c.english)).length,total:data.cues.length};
+      job.subtitles.coverage={embedded:embeddedCount,translated:data.cues.filter(c=>isEnglishSubtitle(c.english)).length,total:data.cues.length,omitted:data.cues.filter(c=>c.omitted).length};
       const target = path.join(dir,"english.vtt"), text = webvtt(data.cues);
       this.library.room(Buffer.byteLength(text));
       fs.writeFileSync(target+".tmp",text); fs.renameSync(target+".tmp",target);
@@ -131,7 +174,7 @@ export class Subtitles {
       fs.renameSync(path.join(dir,"english.srt.tmp"),path.join(dir,"english.srt"));
       job.subtitles.status = "complete";
       job.subtitles.completedAt = Date.now();
-      job.subtitles.version = 3;
+      job.subtitles.version = 5;
     } catch(e) {
       if (exists()) {job.subtitles.status = "failed"; job.subtitles.error = e.message;}
     } finally {
