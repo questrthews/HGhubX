@@ -35,4 +35,8 @@ HLS downloads still reject live playlists, byte-range playlists, separate audio/
 
 The private adapter binds only `127.0.0.1:17652`, requires an ephemeral capability, rejects browser Origins and dispatches an explicit subset of source actions. The isolated English native window only navigates to its exact loopback service origin and cannot invoke native commands. Native frontend Origin rules, CSP, source signature checks, DNS pinning and upstream network policy remain in force. The public-facing service defaults to loopback unless its launcher or `HGHUB_HOST` enables LAN access.
 
-No router port forwarding is needed. As requested, password-free LAN users can manage the shared library; run it on your trusted home network. Actual iPad playback must still be checked on the device after this migration.
+No router port forwarding is needed. As requested, password-free LAN users can manage the shared library; run it on your trusted home network. On 2026-12-11 the user confirmed that the public MP4 and HLS samples both play normally in iPad Safari over the LAN. This confirms the migrated transport path for those samples, not the former unavailable catalog.
+
+## Migration verification (2026-12-11)
+
+Native/frontend builds completed successfully. The existing custom backend suite passed 15 checks and browser suite passed 2 checks. Public MP4 and short HLS clips streamed, downloaded, replayed, and fully decoded with FFmpeg; the user confirmed both formats on the iPad. All three existing downloaded files retained their SHA-256 hashes and lengths. Ollama returned clean English text. i18n, language packs, relative documentation links, shell purity, and size budgets passed. The targeted Rust unit-test executable compiled but failed to start with Windows `0xc0000139 STATUS_ENTRYPOINT_NOT_FOUND`; no Rust unit-test pass is claimed.
