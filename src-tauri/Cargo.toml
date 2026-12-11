@@ -12,7 +12,8 @@ name = "hghubx_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [features]
-default = []
+default = ["household-build"]
+household-build = []
 # Tauri 2 打 iOS/桌面包时会把 custom-protocol 传给我们这个 crate；
 # 少了它 `tauri ios build` 直接报 “does not contain this feature”。
 custom-protocol = ["tauri/custom-protocol"]

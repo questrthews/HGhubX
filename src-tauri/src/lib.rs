@@ -607,7 +607,9 @@ pub fn run() {
     init_bounded_tokio_runtime();
     let builder = tauri::Builder::default();
     #[cfg(any(target_os = "windows", target_os = "macos", all(target_os = "linux", not(target_env = "ohos"))))]
-    let builder = if let Some(public_key) = updater::desktop::public_key() {
+    let builder = if let Some(public_key) = updater::desktop::public_key()
+        .filter(|_| updater::stock_app_updates_enabled())
+    {
         builder.plugin(tauri_plugin_updater::Builder::new().pubkey(public_key).build())
     } else {
         builder

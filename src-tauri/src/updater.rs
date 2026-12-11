@@ -287,11 +287,19 @@ where
     payload
 }
 
+/// Household binaries are rebuilt with the bridge when upstream changes are integrated.
+pub(crate) fn stock_app_updates_enabled() -> bool {
+    !cfg!(feature = "household-build")
+}
+
 /// 对比 GitHub Release 的 tag 与当前版本（优先 REST API，遇 403/429 限流自动回退官方 `github.com` 静态路径）。
 pub async fn check_for_edition(
     edition: Option<&str>,
     current_override: Option<&str>,
 ) -> Result<Value, String> {
+    if !stock_app_updates_enabled() {
+        return Ok(no_standard_update(current_override.unwrap_or(env!("CARGO_PKG_VERSION"))));
+    }
     if edition == Some("tv") {
         return check_tv(current_override).await;
     }
@@ -740,6 +748,9 @@ pub fn cancel_android_update() {
 
 #[tauri::command]
 pub async fn desktop_update_capability(app: tauri::AppHandle) -> Option<Value> {
+    if !stock_app_updates_enabled() {
+        return None;
+    }
     #[cfg(any(target_os = "windows", target_os = "macos", all(target_os = "linux", not(target_env = "ohos"))))]
     { desktop::capability(app).await }
     #[cfg(not(any(target_os = "windows", target_os = "macos", all(target_os = "linux", not(target_env = "ohos")))))]
@@ -748,6 +759,9 @@ pub async fn desktop_update_capability(app: tauri::AppHandle) -> Option<Value> {
 
 #[tauri::command]
 pub fn reserve_desktop_update(app: tauri::AppHandle) -> Result<Value, String> {
+    if !stock_app_updates_enabled() {
+        return Err(crate::i18n_err::key("error.updateInstallMethodUnsupported"));
+    }
     #[cfg(any(target_os = "windows", target_os = "macos", all(target_os = "linux", not(target_env = "ohos"))))]
     { desktop::reserve(&app) }
     #[cfg(not(any(target_os = "windows", target_os = "macos", all(target_os = "linux", not(target_env = "ohos")))))]
@@ -764,6 +778,9 @@ pub async fn install_desktop_update(
     attempt_id: u32,
     on_progress: tauri::ipc::Channel<Value>,
 ) -> Result<Value, String> {
+    if !stock_app_updates_enabled() {
+        return Err(crate::i18n_err::key("error.updateInstallMethodUnsupported"));
+    }
     #[cfg(any(target_os = "windows", target_os = "macos", all(target_os = "linux", not(target_env = "ohos"))))]
     { desktop::install(app, expected_tag, attempt_id, on_progress).await }
     #[cfg(not(any(target_os = "windows", target_os = "macos", all(target_os = "linux", not(target_env = "ohos")))))]
