@@ -129,7 +129,10 @@ export class Library {
       j.status = "downloading";
       this.save();
       const info = await getPlayback(j.id, j.ep, j.sourceId);
-      let url =
+      const ranked = (info.qualities || [])
+        .filter(q => typeof q.url === "string" && q.url && (Number(q.height) > 0 || Number(q.bandwidth) > 0))
+        .sort((a, b) => (Number(b.width) * Number(b.height) || Number(b.height) || 0) - (Number(a.width) * Number(a.height) || Number(a.height) || 0) || (Number(b.bandwidth) || 0) - (Number(a.bandwidth) || 0));
+      let url = j.quality === "auto" && ranked.length ? ranked[0].url :
         j.quality !== "standard"
           ? info.video_url_hevc || info.video_url
           : info.video_url;

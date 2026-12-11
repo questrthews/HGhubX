@@ -56,7 +56,7 @@ export async function catalog(input) {
   const r = await bridge("/catalog", { method: "POST", body: JSON.stringify(input), max: 8 * 1024 * 1024 });
   const value = JSON.parse(r.bytes.toString());
   if (input.action === "play") {
-    for (const url of [value.video_url, value.video_url_hevc]) if (url && value.type !== "mp4" && !/\.mp4(?:\?|$)/i.test(url)) hls.add(url);
+    for (const url of [value.video_url, value.video_url_hevc, ...(value.qualities || []).map(q => q.url)]) if (url && value.type !== "mp4" && !/\.mp4(?:\?|$)/i.test(url)) hls.add(url);
     while (hls.size > 2000) hls.delete(hls.values().next().value);
   }
   return value;
