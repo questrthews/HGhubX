@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
+import { isTextSubtitle } from "./embedded-subtitles.mjs";
 import { mediaPath } from "./media-folder.mjs";
 import { request } from "./network.mjs";
 export class Library {
@@ -66,7 +67,7 @@ export class Library {
     )
       throw Error("Download storage limit or minimum free space reached");
   }
-  add({ id, ep, title, quality = "auto", convertToHevc = false, sourceId = "legacy" }) {
+  add({ id, ep, title, quality = "auto", convertToHevc = false, sourceId = "legacy", redownload = false }) {
     if (
       !Number.isSafeInteger(id) ||
       id < 1 ||
@@ -84,7 +85,7 @@ export class Library {
         (j.quality === quality || (quality === "auto" && j.quality === "hevc")) &&
         !["failed", "cancelled"].includes(j.status),
     );
-    if (existing) return existing;
+    if (existing && redownload !== true) return existing;
     if (this.jobs.filter((j) => j.status === "queued").length >= 100)
       throw Error("Queue is full");
     this.room();
@@ -263,7 +264,7 @@ export class Library {
         const monitor = setInterval(() => {
           try { this.room(); } catch (e) { storageError = e; child.kill(); }
         }, 500);
-        child.stdout.on("data", (b) => { output = (output + b.toString()).slice(-1000); });
+        child.stdout.on("data", (b) => { output = (output + b.toString()).slice(-65536); });
         child.stderr.on("data", (b) => { error = (error + b.toString()).slice(-1000); });
         child.on("error", (e) => {
           clearInterval(monitor);
@@ -285,6 +286,13 @@ export class Library {
         ]);
         convert = codec.split(/\r?\n/).some((name) => name.trim() && name.trim() !== "hevc");
       }
+      const subtitleProbe = JSON.parse(await run(this.ffprobe,[
+        "-v","error","-protocol_whitelist","file,crypto,data",...(inputFile.endsWith(".m3u8")?["-allowed_extensions","ALL"]:[]),
+        "-i",inputFile,"-select_streams","s","-show_entries","stream=index,codec_name","-of","json",
+      ]));
+      const subtitleStreams=(subtitleProbe.streams || []).filter(s=>isTextSubtitle(s.codec_name));
+      if(subtitleStreams.length>32)throw Error("Too many embedded subtitle tracks.");
+      j.preservedSubtitleTracks=subtitleStreams.length;
       j.transcoded = convert;
       this.save();
       await run(
@@ -302,11 +310,13 @@ export class Library {
             "0:v?",
             "-map",
             "0:a?",
+            ...subtitleStreams.flatMap(s=>["-map",`0:${s.index}`]),
             ...(convert ? [
               "-c:v", "libx265", "-crf", "24", "-preset", "medium",
               "-pix_fmt", "yuv420p", "-x265-params", "pools=4:frame-threads=2:log-level=error",
               "-c:a", "copy", "-tag:v", "hvc1",
             ] : ["-c", "copy", ...(j.convertToHevc ? ["-tag:v", "hvc1"] : [])]),
+            ...(subtitleStreams.length ? ["-c:s","mov_text"] : []),
             "-movflags",
             "+faststart",
             "-n",

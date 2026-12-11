@@ -46,7 +46,7 @@ type Job = {
   bytes: number;
   error?: string;
   transcoded?: boolean;
-  subtitles?: {status: string; done?: number; total?: number; error?: string; warnings?: string[]; evidence?: {speech: number; ocr: number}; version?: number};
+  subtitles?: {status: string; done?: number; total?: number; error?: string; warnings?: string[]; evidence?: {speech: number; ocr: number; embedded?: number}; coverage?: {embedded:number;translated:number;total:number}; version?: number};
   sourceId?: string;
   position?: number;
   duration?: number;
@@ -438,10 +438,11 @@ function App() {
   }
   async function jobAction(j: Job, action: string) {
     try {
-      if (action === "retry")
+      if (action === "retry" || action === "redownload")
         await api("/api/downloads", {
           id: j.id,
           sourceId: j.sourceId || "legacy",
+          redownload: action === "redownload",
           ep: j.ep,
           title: j.title,
           quality: "auto",
@@ -954,14 +955,16 @@ function App() {
                   {j.storageError && <p className="error">Media folder: {j.storageError}. Save the folder in Settings to retry.</p>}
                   {j.media && <p className="muted">Stored in {j.media.root} · {j.media.relative}</p>}
                   {j.subtitles && <p>English subtitles: {j.subtitles.status}{j.subtitles.total ? ` · ${j.subtitles.done || 0}/${j.subtitles.total}` : ""}</p>}
-                  {j.subtitles?.evidence && <p className="muted">Recognition: {j.subtitles.evidence.speech} speech segments · {j.subtitles.evidence.ocr} onscreen captions</p>}
+                  {j.subtitles?.evidence && <p className="muted">Recognition: {j.subtitles.evidence.embedded || 0} embedded cues · {j.subtitles.evidence.speech} speech segments · {j.subtitles.evidence.ocr} onscreen captions</p>}
+                  {j.subtitles?.coverage && <p className="muted">English output: {j.subtitles.coverage.translated}/{j.subtitles.coverage.total} cues · all {j.subtitles.coverage.embedded} embedded cues included</p>}
                   {j.subtitles?.warnings?.map((warning,i)=><p className="muted" key={i}>{warning}</p>)}
                   {j.subtitles?.error && <p className="error">{j.subtitles.error}</p>}
                   <div className="toolbar">
                     {j.status === "complete" ? (
                       <>
-                        {j.subtitles?.status !== "complete" && <button disabled={["queued","transcribing","reading-subtitles","reconciling","translating","waiting-download"].includes(j.subtitles?.status || "")} onClick={() => makeSubtitles(j)}>Create English subtitles</button>}
-                        {j.subtitles?.status === "complete" && <button onClick={() => makeSubtitles(j,true)}>Reprocess with OCR + speech</button>}
+                        <button onClick={() => jobAction(j,"redownload")}>Download fresh copy (keep this one)</button>
+                        {j.subtitles?.status !== "complete" && <button disabled={["queued","transcribing","reading-subtitles","reading-embedded","reconciling","translating","waiting-download"].includes(j.subtitles?.status || "")} onClick={() => makeSubtitles(j)}>Create English subtitles</button>}
+                        {j.subtitles?.status === "complete" && <button onClick={() => makeSubtitles(j,true)}>Rebuild English subtitles</button>}
                         {j.subtitles?.status === "complete" && <a className="button" href={`/api/subtitles/${j.key}`} download="english.vtt">Save English subtitles</a>}
                         <button onClick={() => { setContinuePlayback(false); setOffline(j); }}>
                           Play offline copy

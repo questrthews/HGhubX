@@ -257,3 +257,5 @@
 - 2026-12-11: Combined subtitle reconciliation must cache OCR/speech evidence separately from corrected English, include the correction policy and translator identity in its checkpoint fingerprint, and preserve host-controlled timestamps. Report failed recognition channels instead of implying both succeeded.
 
 - 2026-12-11: Media-folder relocation must persist the verified canonical file before removing its source, retain restartable cleanup state, and keep subtitle readers from racing the move. Put automatic subtitle requests at the episode-queue boundary so series/saved batches inherit them. Dummy-file integrity and collision checks are recorded in the household guide.
+
+- 2026-12-11: Subtitle completion requires the full embedded text cue set, not just recognized speech. Audio/video-only stream maps discard selectable subtitles. Preserve text tracks during remux, keep primary cue timing, reject untranslated CJK before caching/publishing, and never use source text as missing-English fallback. Generated embedded-track and mocked-LLM checks are recorded in the household guide.

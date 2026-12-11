@@ -17,6 +17,7 @@ export default function Player({ url, subtitles, sourceId = url.startsWith("/off
   onRefreshSource?: (reason: "network" | "media") => Promise<string>;
 }) {
   const ref = useRef<HTMLVideoElement>(null);
+  const englishTrack = useRef<HTMLTrackElement>(null);
   const wrapper = useRef<HTMLDivElement>(null);
   const drag = useRef<Drag | null>(null);
   const lastSeek = useRef(0);
@@ -46,8 +47,17 @@ export default function Player({ url, subtitles, sourceId = url.startsWith("/off
   const [muted, setMuted] = useState(false);
   const [captions, setCaptions] = useState(true);
   useEffect(() => {
-    const track=ref.current?.textTracks[0];
-    if(track) track.mode=captions ? "showing" : "disabled";
+    const video=ref.current;
+    if(!video || !subtitles)return;
+    const apply=()=>{
+      for(const track of Array.from(video.textTracks))track.mode="disabled";
+      if(englishTrack.current?.track)englishTrack.current.track.mode=captions ? "showing" : "disabled";
+    };
+    const element=englishTrack.current;
+    apply();
+    video.textTracks.addEventListener("addtrack",apply);
+    element?.addEventListener("load",apply);
+    return ()=>{video.textTracks.removeEventListener("addtrack",apply);element?.removeEventListener("load",apply);};
   },[subtitles,captions]);
   const [preview, setPreview] = useState<{ target: number; precision: number } | null>(null);
   const [expanded, setExpanded] = useState(false);
@@ -331,7 +341,7 @@ export default function Player({ url, subtitles, sourceId = url.startsWith("/off
           onError={() => {
             if (!hlsRef.current) recover.current(ref.current!.error?.code === 2 ? "network" : "media");
           }}
-        >{subtitles && <track key={subtitles} kind="subtitles" src={subtitles} srcLang="en" label="English (generated)" default />}</video>
+        >{subtitles && <track ref={englishTrack} key={subtitles} kind="subtitles" src={subtitles} srcLang="en" label="English (generated)" default />}</video>
         <div className="video-gesture" aria-label="Drag left or right to scrub video"
           onPointerDown={(event) => begin(event)} onPointerMove={move}
           onPointerUp={(event) => end(event)} onPointerCancel={(event) => end(event, true)}

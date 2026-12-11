@@ -244,3 +244,7 @@ CSS 横屏到系统横屏、自动旋转回合和退出时的列表重锚；Wind
 家庭网页版生成字幕现同时执行 Whisper 与 RapidOCR（`scripts/subtitle_ocr.py`），由 `server/subtitle-evidence.mjs` 按时间对齐证据，`Translator.reconcileSubtitle` 对单个时间段纠错并翻译。LLM 不修改时间戳；一侧失败明确显示警告，两侧均无有效证据则失败。旧字幕仅在用户选择重新处理时升级，原视频保持不变。
 
 家庭离线播放与字幕识别通过 `Library.videoFile(job)` 读取当前位置，支持已核验迁移后的外部媒体目录。媒体整理器与字幕处理按单个任务互斥，避免识别期间移动输入文件；生成英文字幕同时保留网页 WebVTT 和 Plex 兼容 SRT。
+
+家庭字幕 v3 首先用 `server/embedded-subtitles.mjs` 提取可选文本轨，以完整原始字幕 cue 为主时间轴，保留各条文字与时间；Whisper/OCR 只作纠错证据。下载重封装保留可转换为 mov_text 的文本字幕轨。LLM 输出仍含 CJK 时有界重试并拒绝缓存，写文件禁止回退原文；完成时检查嵌入字幕 cue 数量，旧 v2 修正缓存自动失效。
+
+English CC 通过生成字幕的 `<track>` ref 选择轨道，而非假设 `textTracks[0]` 是英文；选英文时禁用其他字幕轨，并在原生新轨加入或外部轨加载后重施模式，避免原始中文字幕与英文叠加。
