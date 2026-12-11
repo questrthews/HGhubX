@@ -15,7 +15,7 @@ segments, info = model.transcribe(a.input, vad_filter=True, beam_size=5, conditi
 result = {"language": info.language, "segments": []}
 for s in segments:
     if s.text.strip():
-        result["segments"].append({"start": s.start, "end": s.end, "text": s.text.strip()})
+        result["segments"].append({"start": s.start, "end": s.end, "text": s.text.strip(), "avgLogProbability": s.avg_logprob, "noSpeechProbability": s.no_speech_prob})
         if len(result["segments"]) > 20000:
             raise RuntimeError("Subtitle segment limit exceeded")
 with open(a.output + ".tmp", "w", encoding="utf-8") as f:

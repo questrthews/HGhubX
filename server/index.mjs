@@ -352,7 +352,7 @@ async function handler(req, res) {
       if (subtitle) {
         const job=library.jobs.find(j=>j.key===subtitle[1]);
         if(!job)throw Error("Download not found");
-        if(req.method==="POST")return json(res,200,subtitles.request(job));
+        if(req.method==="POST") {const a=await body(req);return json(res,200,subtitles.request(job,a.regenerate === true));}
         if(req.method==="GET" && job.subtitles?.status==="complete")return serveFile(req,res,path.join(library.dir,job.key,"english.vtt"),"text/vtt; charset=utf-8");
         return json(res,404,{error:"Subtitles are not ready"});
       }

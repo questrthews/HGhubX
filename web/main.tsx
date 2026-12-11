@@ -46,7 +46,7 @@ type Job = {
   bytes: number;
   error?: string;
   transcoded?: boolean;
-  subtitles?: {status: string; done?: number; total?: number; error?: string};
+  subtitles?: {status: string; done?: number; total?: number; error?: string; warnings?: string[]; evidence?: {speech: number; ocr: number}; version?: number};
   sourceId?: string;
   position?: number;
   duration?: number;
@@ -387,8 +387,8 @@ function App() {
       setNotice(saved ? "Saved titles added to the batch queue" : "Whole series added to the batch queue");
     } catch(e) {tell(e);}
   }
-  async function makeSubtitles(job: Job) {
-    try { await api(`/api/subtitles/${job.key}`, {}); setJobs(await api("/api/downloads")); setNotice("English subtitles queued"); }
+  async function makeSubtitles(job: Job, regenerate = false) {
+    try { await api(`/api/subtitles/${job.key}`, {regenerate}); setJobs(await api("/api/downloads")); setNotice("OCR, speech recognition, and English correction queued"); }
     catch(e) {tell(e);}
   }
   async function download(episodes: number[]) {
@@ -625,7 +625,7 @@ function App() {
                 <button onClick={async () => {
                   try {
                     const job = await api<Job>("/api/downloads", {id:detail.id, ep:episode, title:detail.title, quality:"auto"});
-                    if(job.status === "complete") await makeSubtitles(job);
+                    if(job.status === "complete") await makeSubtitles(job, true);
                     else { await api(`/api/subtitle-requests/${job.key}`, {}); setNotice("Downloading this episode, then generating English subtitles"); }
                     setJobs(await api("/api/downloads"));
                   } catch(e) {tell(e);}
@@ -924,11 +924,14 @@ function App() {
                   <progress max="100" value={j.progress} />
                   {j.error && <p className="error">{j.error}</p>}
                   {j.subtitles && <p>English subtitles: {j.subtitles.status}{j.subtitles.total ? ` · ${j.subtitles.done || 0}/${j.subtitles.total}` : ""}</p>}
+                  {j.subtitles?.evidence && <p className="muted">Recognition: {j.subtitles.evidence.speech} speech segments · {j.subtitles.evidence.ocr} onscreen captions</p>}
+                  {j.subtitles?.warnings?.map((warning,i)=><p className="muted" key={i}>{warning}</p>)}
                   {j.subtitles?.error && <p className="error">{j.subtitles.error}</p>}
                   <div className="toolbar">
                     {j.status === "complete" ? (
                       <>
-                        {j.subtitles?.status !== "complete" && <button disabled={["queued","transcribing","translating","waiting-download"].includes(j.subtitles?.status || "")} onClick={() => makeSubtitles(j)}>Create English subtitles</button>}
+                        {j.subtitles?.status !== "complete" && <button disabled={["queued","transcribing","reading-subtitles","reconciling","translating","waiting-download"].includes(j.subtitles?.status || "")} onClick={() => makeSubtitles(j)}>Create English subtitles</button>}
+                        {j.subtitles?.status === "complete" && <button onClick={() => makeSubtitles(j,true)}>Reprocess with OCR + speech</button>}
                         {j.subtitles?.status === "complete" && <a className="button" href={`/api/subtitles/${j.key}`} download="english.vtt">Save English subtitles</a>}
                         <button onClick={() => { setContinuePlayback(false); setOffline(j); }}>
                           Play offline copy

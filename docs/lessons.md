@@ -253,3 +253,5 @@
 | 2026-12-11 | 家庭多源可发现性 | 网页切源藏在设置中，中文源名无法区分来源，用户误以为均为同类短剧 | 缺少主导航快捷入口及与实际目录相符的源概览 | 快捷切源使用共享英语标签并保留原名/主机名；说明基于真实分类和有时限的小样本，检查不得切换活动源 | `web/Sources.tsx`、`server/source-profiles.mjs`、`source/overview.rs`；临时浏览器及实际目录核验，常驻回归待核实 |
 
 - 2026-12-11: Optional local speech dependencies must be exercised with generated audio after installation; successful imports alone miss decoder API incompatibilities. `scripts/requirements-whisper.txt` pins the verified PyAV/faster-whisper pair. Batch preparation reads actual episode IDs and persists separately from the bounded transfer queue; targeted isolated verification recorded in the household edition guide.
+
+- 2026-12-11: Combined subtitle reconciliation must cache OCR/speech evidence separately from corrected English, include the correction policy and translator identity in its checkpoint fingerprint, and preserve host-controlled timestamps. Report failed recognition channels instead of implying both succeeded.

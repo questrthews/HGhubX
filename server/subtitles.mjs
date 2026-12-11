@@ -1,63 +1,122 @@
 import fs from "node:fs";
 import path from "node:path";
+import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { subtitleEvidence } from "./subtitle-evidence.mjs";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const stamp = n => { const ms = Math.max(0, Math.round(n * 1000)); return `${String(Math.floor(ms / 3600000)).padStart(2,"0")}:${String(Math.floor(ms / 60000) % 60).padStart(2,"0")}:${String(Math.floor(ms / 1000) % 60).padStart(2,"0")}.${String(ms % 1000).padStart(3,"0")}`; };
+const running = ["queued", "transcribing", "reading-subtitles", "reconciling", "translating"];
+const stamp = n => {
+  const ms = Math.max(0, Math.round(n * 1000));
+  return `${String(Math.floor(ms / 3600000)).padStart(2,"0")}:${String(Math.floor(ms / 60000) % 60).padStart(2,"0")}:${String(Math.floor(ms / 1000) % 60).padStart(2,"0")}.${String(ms % 1000).padStart(3,"0")}`;
+};
 export function webvtt(segments) {
-  return "WEBVTT\n\n" + segments.map((s, i) => `${i + 1}\n${stamp(s.start)} --> ${stamp(s.end)}\n${String(s.english || s.text).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/\r?\n/g," ")}\n`).join("\n");
+  return "WEBVTT\n\n" + segments.filter(s=>s.english !== "[no dialogue]").map((s, i) => `${i + 1}\n${stamp(s.start)} --> ${stamp(s.end)}\n${String(s.english || s.text).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/\r?\n/g," ")}\n`).join("\n");
+}
+function readJson(file) {
+  if (fs.statSync(file).size > 32 * 1024 * 1024) throw Error("Subtitle evidence exceeds the size limit.");
+  return JSON.parse(fs.readFileSync(file,"utf8"));
+}
+function saveJson(file, data) {
+  fs.writeFileSync(file + ".tmp", JSON.stringify(data));
+  fs.renameSync(file + ".tmp", file);
 }
 export class Subtitles {
   constructor(library, translator, env = process.env) {
-    this.library = library; this.translator = translator; this.env = env; this.active = null;
+    this.library = library;
+    this.translator = translator;
+    this.env = env;
+    this.active = null;
     this.python = env.HGHUB_WHISPER_PYTHON || path.join(root,"runtime.local","whisper", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
-    for (const j of library.jobs) if (["transcribing","translating"].includes(j.subtitles?.status)) j.subtitles.status = "queued";
+    for (const j of library.jobs) {
+      if (running.includes(j.subtitles?.status)) j.subtitles.status = "queued";
+    }
   }
-  request(job) {
+  request(job, regenerate = false) {
     if (job.status !== "complete") throw Error("Finish downloading this episode before generating subtitles.");
-    if (!fs.existsSync(this.python)) throw Error("Whisper is not installed. See the English web setup guide.");
+    if (!fs.existsSync(this.python)) throw Error("Whisper and OCR are not installed. See the English web setup guide.");
     if (!this.translator.status().configured) throw Error("Configure translation before generating English subtitles.");
-    if (!["complete","queued","transcribing","translating"].includes(job.subtitles?.status)) { job.subtitles = {status:"queued",done:0}; this.library.save(); }
+    if (!running.includes(job.subtitles?.status) && (regenerate || job.subtitles?.status !== "complete")) {
+      job.subtitles = {status:"queued",done:0};
+      this.library.save();
+    }
     return job;
+  }
+  run(script, args) {
+    return new Promise((resolve, reject) => {
+      const child = spawn(this.python,[path.join(root,"scripts",script),...args],{windowsHide:true,stdio:"ignore"});
+      this.process = child;
+      const timeout = setTimeout(() => {
+        child.kill(); reject(Error("Recognition timed out; retry subtitles."));
+      },4 * 3600000);
+      child.on("error",() => {clearTimeout(timeout);reject(Error("Could not start local recognition."));});
+      child.on("exit",code => {
+        clearTimeout(timeout);
+        code === 0 ? resolve() : reject(Error("Local recognition failed. Check installed speech/OCR dependencies and the media tracks."));
+      });
+    });
   }
   async tick() {
     if (this.active) return;
-    for(const j of this.library.jobs) if(j.status === "complete" && j.subtitles?.status === "waiting-download") j.subtitles.status = "queued";
+    for(const j of this.library.jobs) {
+      if(j.status === "complete" && j.subtitles?.status === "waiting-download") j.subtitles.status = "queued";
+    }
     const job = this.library.jobs.find(j => j.status === "complete" && j.subtitles?.status === "queued");
     if (!job) return;
     this.active = job.key;
-    const dir = path.join(this.library.dir, job.key), transcript = path.join(dir,"transcript.json");
-    const exists = () => this.library.jobs.includes(job) && fs.existsSync(path.join(dir,"video.mp4"));
+    const dir = path.join(this.library.dir, job.key);
+    const transcript = path.join(dir,"transcript.json"), optical = path.join(dir,"ocr.json");
+    const checkpoint = path.join(dir,"reconciled.json"), input = path.join(dir,"video.mp4");
+    const exists = () => this.library.jobs.includes(job) && fs.existsSync(input);
     try {
-      if (!fs.existsSync(transcript)) {
-        job.subtitles.status = "transcribing"; this.library.save();
-        await new Promise((resolve,reject) => {
-          const child = spawn(this.python,[path.join(root,"scripts","transcribe.py"),path.join(dir,"video.mp4"),transcript,"--model",this.env.HGHUB_WHISPER_MODEL || "small","--cache",path.join(root,"runtime.local","whisper-models")],{windowsHide:true,stdio:"ignore"});
-          this.process = child;
-          const timeout = setTimeout(() => { child.kill(); reject(Error("Speech recognition timed out; retry subtitles.")); },4 * 3600000);
-          child.on("error",() => {clearTimeout(timeout);reject(Error("Could not start Whisper."));});
-          child.on("exit",code => {clearTimeout(timeout); code === 0 ? resolve() : reject(Error("Whisper could not transcribe this file. Check the local Whisper installation and audio track."));});
-        });
-      }
+      const warnings = [];
+      let speech = {segments:[]}, ocr = {segments:[]};
+      job.subtitles.status = "transcribing"; this.library.save();
+      try {
+        if (!fs.existsSync(transcript)) await this.run("transcribe.py",[input,transcript,"--model",this.env.HGHUB_WHISPER_MODEL || "small","--cache",path.join(root,"runtime.local","whisper-models")]);
+        speech = readJson(transcript);
+      } catch {warnings.push("Speech recognition failed; only OCR evidence is available.");}
       if (!exists()) return;
-      const data = JSON.parse(fs.readFileSync(transcript,"utf8"));
-      if (!Array.isArray(data.segments) || data.segments.length > 20000) throw Error("Invalid transcription output.");
-      if (!data.segments.length) throw Error("No speech was detected in this audio track.");
-      job.subtitles.status = "translating"; job.subtitles.total = data.segments.length; this.library.save();
-      for (let i=0;i<data.segments.length;i++) {
+      job.subtitles.status = "reading-subtitles"; this.library.save();
+      try {
+        if (!fs.existsSync(optical)) await this.run("subtitle_ocr.py",[input,optical]);
+        ocr = readJson(optical);
+      } catch {warnings.push("OCR failed; only speech evidence is available. Reprocess after checking the OCR installation.");}
+      if (!exists()) return;
+      if (!Array.isArray(speech.segments) || !Array.isArray(ocr.segments)) throw Error("Invalid recognition output.");
+      const cues = subtitleEvidence(speech,ocr);
+      if (!cues.length) throw Error("Neither speech nor readable subtitle text was detected.");
+      const fingerprint = crypto.createHash("sha256").update(JSON.stringify({cues,translator:this.translator.status(),policy:"reconcile-v1"})).digest("hex");
+      let data = {version:2,fingerprint,cues};
+      if(fs.existsSync(checkpoint)) {
+        const old = readJson(checkpoint);
+        if(old.version === 2 && old.fingerprint === fingerprint && old.cues?.length === cues.length) data = old;
+      }
+      job.subtitles.status = "reconciling";
+      job.subtitles.total = data.cues.length;
+      job.subtitles.warnings = warnings;
+      job.subtitles.evidence = {speech:speech.segments.length,ocr:ocr.segments.length};
+      this.library.save();
+      for (let i=0;i<data.cues.length;i++) {
         if (!exists()) return;
-        const s = data.segments[i];
-        if (!Number.isFinite(s.start) || !Number.isFinite(s.end) || s.end <= s.start) throw Error("Invalid subtitle timestamps.");
-        if (!s.english) s.english = data.language === "en" ? s.text : await this.translator.translate(s.text,"English",true);
+        const cue = data.cues[i];
+        if (!cue.english) {
+          const {english, ...evidence} = cue;
+          cue.english = await this.translator.reconcileSubtitle(evidence);
+        }
         if (!exists()) return;
-        fs.writeFileSync(transcript+".tmp",JSON.stringify(data)); fs.renameSync(transcript+".tmp",transcript);
+        saveJson(checkpoint,data);
         job.subtitles.done = i+1; this.library.save();
       }
-      const target = path.join(dir,"english.vtt");
-      this.library.room(Buffer.byteLength(webvtt(data.segments)));
-      fs.writeFileSync(target+".tmp",webvtt(data.segments)); fs.renameSync(target+".tmp",target);
+      const target = path.join(dir,"english.vtt"), text = webvtt(data.cues);
+      this.library.room(Buffer.byteLength(text));
+      fs.writeFileSync(target+".tmp",text); fs.renameSync(target+".tmp",target);
       job.subtitles.status = "complete";
-    } catch(e) { if (exists()) {job.subtitles.status = "failed"; job.subtitles.error = e.message;} }
-    finally {this.active = null; this.process = null; this.library.save();}
+      job.subtitles.version = 2;
+    } catch(e) {
+      if (exists()) {job.subtitles.status = "failed"; job.subtitles.error = e.message;}
+    } finally {
+      this.active = null; this.process = null; this.library.save();
+    }
   }
 }
