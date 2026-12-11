@@ -50,6 +50,8 @@ type Job = {
   sourceId?: string;
   position?: number;
   duration?: number;
+  storageError?: string;
+  media?: {root:string;relative:string};
 };
 let sourceScope = "";
 async function api<T = any>(
@@ -90,6 +92,32 @@ function translated(text: string) {
     pending.set(text, p);
   }
   return p;
+}
+function StorageSettings() {
+  const [directory,setDirectory]=useState("");
+  const [internal,setInternal]=useState("");
+  const [message,setMessage]=useState("");
+  const [saving,setSaving]=useState(false);
+  useEffect(()=>{
+    let alive=true;
+    api("/api/storage").then(s=>{if(alive){setDirectory(s.directory);setInternal(s.internalDirectory);}}).catch(e=>{if(alive)setMessage(e.message);});
+    return ()=>{alive=false;};
+  },[]);
+  return <>
+    <p>OCR, Whisper, and English correction run automatically after every download, including series and saved-title batches.</p>
+    <label>Media folder on the Windows PC
+      <input value={directory} onChange={e=>setDirectory(e.target.value)} placeholder="E:\Media\HGhubX" spellCheck={false} />
+    </label>
+    <button disabled={saving || !directory.trim()} onClick={async()=>{
+      setSaving(true);setMessage("");
+      try {const result=await api("/api/storage",{directory});setDirectory(result.directory);setMessage("Folder saved. Completed videos and English subtitles will be organized there automatically.");}
+      catch(e){setMessage((e as Error).message);}
+      finally{setSaving(false);}
+    }}>{saving ? "Saving…" : "Save media folder / retry organization"}</button>
+    {message && <p role="status">{message}</p>}
+    <p className="muted">Point Plex at this folder. Videos use series/episode names with matching .eng.srt and .eng.vtt subtitle files. Changing the folder also relocates completed files after verifying the copy.</p>
+    {internal && <p className="muted">Internal download staging and recognition checkpoints: {internal}</p>}
+  </>;
 }
 function BatchStatus() {
   const [items,setItems] = useState<any[]>([]);
@@ -910,7 +938,7 @@ function App() {
               <button disabled={!shared.favs.length} onClick={() => startBatch(true)}>Download all saved titles</button>
               <BatchStatus />
               <p className="muted">
-                Files are stored on the Windows server. Downloads automatically
+                Files are stored in your configured media folder. English subtitles are generated automatically. Downloads automatically
                 choose the best available source. HEVC playback depends on your device.
               </p>
               {!jobs.length && <p>Open a video and choose Download episode.</p>}
@@ -923,6 +951,8 @@ function App() {
                   </p>
                   <progress max="100" value={j.progress} />
                   {j.error && <p className="error">{j.error}</p>}
+                  {j.storageError && <p className="error">Media folder: {j.storageError}. Save the folder in Settings to retry.</p>}
+                  {j.media && <p className="muted">Stored in {j.media.root} · {j.media.relative}</p>}
                   {j.subtitles && <p>English subtitles: {j.subtitles.status}{j.subtitles.total ? ` · ${j.subtitles.done || 0}/${j.subtitles.total}` : ""}</p>}
                   {j.subtitles?.evidence && <p className="muted">Recognition: {j.subtitles.evidence.speech} speech segments · {j.subtitles.evidence.ocr} onscreen captions</p>}
                   {j.subtitles?.warnings?.map((warning,i)=><p className="muted" key={i}>{warning}</p>)}
@@ -1065,10 +1095,7 @@ function App() {
                   {size(jobs.reduce((n, j) => n + j.bytes, 0))} recorded ·{" "}
                   {status.quotaGB} GB limit · 1 GB minimum free space
                 </p>
-                <p>
-                  Set HGHUB_DATA and HGHUB_QUOTA_GB before starting the server
-                  to change location and limit.
-                </p>
+                <StorageSettings />
               </section>
               <section>
                 <h2>Sources and extensions</h2>

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
+import { mediaPath } from "./media-folder.mjs";
 import { request } from "./network.mjs";
 export class Library {
   constructor(
@@ -29,6 +30,7 @@ export class Library {
     try {
       this.jobs = JSON.parse(fs.readFileSync(this.file, "utf8"));
     } catch {}
+    for (const j of this.jobs) delete j.organizing;
     for (const j of this.jobs)
       if (["downloading", "converting"].includes(j.status)) {
         j.status = "failed";
@@ -40,6 +42,7 @@ export class Library {
     fs.writeFileSync(this.file + ".tmp", JSON.stringify(this.jobs));
     fs.renameSync(this.file + ".tmp", this.file);
   }
+  videoFile(job) {return mediaPath(job) || path.join(this.dir,job.key,"video.mp4");}
   used() {
     let n = 0;
     for (const j of this.jobs) {
@@ -47,6 +50,11 @@ export class Library {
       if (fs.existsSync(d))
         for (const f of fs.readdirSync(d))
           n += fs.statSync(path.join(d, f)).size;
+    }
+    for (const j of this.jobs) {
+      const file=mediaPath(j);
+      if(file && fs.existsSync(file))n+=fs.statSync(file).size;
+      if(file)for(const suffix of [".eng.srt",".eng.vtt"]) {const sidecar=file.slice(0,-4)+suffix;if(fs.existsSync(sidecar))n+=fs.statSync(sidecar).size;}
     }
     return n;
   }
@@ -92,6 +100,7 @@ export class Library {
       bytes: 0,
       progress: 0,
       created: Date.now(),
+      subtitles: {status:"waiting-download"},
     };
     this.jobs.push(j);
     this.save();
@@ -113,6 +122,8 @@ export class Library {
   remove(key) {
     if (this.active?.key === key)
       throw Error("Cancel and wait before deleting");
+    const job=this.jobs.find(j=>j.key===key), media=job && mediaPath(job);
+    if(media)for(const file of [media,media.slice(0,-4)+".eng.srt",media.slice(0,-4)+".eng.vtt"])if(fs.existsSync(file))fs.unlinkSync(file);
     this.jobs = this.jobs.filter((j) => j.key !== key);
     fs.rmSync(path.join(this.dir, key), { recursive: true, force: true });
     this.save();

@@ -242,3 +242,5 @@ CSS 横屏到系统横屏、自动旋转回合和退出时的列表重锚；Wind
 家庭网页版 `web/Player.tsx` 支持同源 WebVTT 生成字幕与 English CC 开关；字幕绑定当前下载文件键或相同源/作品/集号，直播与离线播放器使用同一轨道组件。识别与翻译由 `server/subtitles.mjs`、`scripts/transcribe.py` 在下载完成后串行执行，原视频保持不变。安装、失败与重启语义见 [家庭网页版](../english-web.md#series-downloads-and-generated-english-subtitles)。
 
 家庭网页版生成字幕现同时执行 Whisper 与 RapidOCR（`scripts/subtitle_ocr.py`），由 `server/subtitle-evidence.mjs` 按时间对齐证据，`Translator.reconcileSubtitle` 对单个时间段纠错并翻译。LLM 不修改时间戳；一侧失败明确显示警告，两侧均无有效证据则失败。旧字幕仅在用户选择重新处理时升级，原视频保持不变。
+
+家庭离线播放与字幕识别通过 `Library.videoFile(job)` 读取当前位置，支持已核验迁移后的外部媒体目录。媒体整理器与字幕处理按单个任务互斥，避免识别期间移动输入文件；生成英文字幕同时保留网页 WebVTT 和 Plex 兼容 SRT。

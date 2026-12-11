@@ -13,6 +13,7 @@ const stamp = n => {
 export function webvtt(segments) {
   return "WEBVTT\n\n" + segments.filter(s=>s.english !== "[no dialogue]").map((s, i) => `${i + 1}\n${stamp(s.start)} --> ${stamp(s.end)}\n${String(s.english || s.text).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/\r?\n/g," ")}\n`).join("\n");
 }
+export function srt(segments) {return webvtt(segments).replace(/^WEBVTT\n\n/, "").replace(/(\d{2}:\d{2}:\d{2})\.(\d{3})/g,"$1,$2");}
 function readJson(file) {
   if (fs.statSync(file).size > 32 * 1024 * 1024) throw Error("Subtitle evidence exceeds the size limit.");
   return JSON.parse(fs.readFileSync(file,"utf8"));
@@ -29,6 +30,7 @@ export class Subtitles {
     this.active = null;
     this.python = env.HGHUB_WHISPER_PYTHON || path.join(root,"runtime.local","whisper", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
     for (const j of library.jobs) {
+      if (j.status === "complete" && (!j.subtitles || (j.subtitles.status === "complete" && j.subtitles.version !== 2))) j.subtitles = {status:"queued",done:0};
       if (running.includes(j.subtitles?.status)) j.subtitles.status = "queued";
     }
   }
@@ -61,14 +63,16 @@ export class Subtitles {
     for(const j of this.library.jobs) {
       if(j.status === "complete" && j.subtitles?.status === "waiting-download") j.subtitles.status = "queued";
     }
-    const job = this.library.jobs.find(j => j.status === "complete" && j.subtitles?.status === "queued");
+    const job = this.library.jobs.find(j => j.status === "complete" && !j.organizing && j.subtitles?.status === "queued");
     if (!job) return;
     this.active = job.key;
     const dir = path.join(this.library.dir, job.key);
     const transcript = path.join(dir,"transcript.json"), optical = path.join(dir,"ocr.json");
-    const checkpoint = path.join(dir,"reconciled.json"), input = path.join(dir,"video.mp4");
+    const checkpoint = path.join(dir,"reconciled.json"), input = this.library.videoFile ? this.library.videoFile(job) : path.join(dir,"video.mp4");
     const exists = () => this.library.jobs.includes(job) && fs.existsSync(input);
     try {
+      if (!fs.existsSync(this.python)) throw Error("Install the local OCR and Whisper dependencies, then retry subtitles.");
+      if (!this.translator.status().configured) throw Error("Configure Ollama translation, then retry subtitles.");
       const warnings = [];
       let speech = {segments:[]}, ocr = {segments:[]};
       job.subtitles.status = "transcribing"; this.library.save();
@@ -111,7 +115,10 @@ export class Subtitles {
       const target = path.join(dir,"english.vtt"), text = webvtt(data.cues);
       this.library.room(Buffer.byteLength(text));
       fs.writeFileSync(target+".tmp",text); fs.renameSync(target+".tmp",target);
+      fs.writeFileSync(path.join(dir,"english.srt.tmp"),srt(data.cues));
+      fs.renameSync(path.join(dir,"english.srt.tmp"),path.join(dir,"english.srt"));
       job.subtitles.status = "complete";
+      job.subtitles.completedAt = Date.now();
       job.subtitles.version = 2;
     } catch(e) {
       if (exists()) {job.subtitles.status = "failed"; job.subtitles.error = e.message;}

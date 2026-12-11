@@ -10,6 +10,7 @@ import { catalog as sourceCatalog, playback, resource, bridge, isHLS, segmentPat
 import { request } from "./network.mjs";
 import { Library } from "./library.mjs";
 import { Translator } from "./translation.mjs";
+import { MediaFolder } from "./media-folder.mjs";
 import { Subtitles } from "./subtitles.mjs";
 import { Batches } from "./batches.mjs";
 import { SourceProfiles } from "./source-profiles.mjs";
@@ -82,12 +83,14 @@ const library = new Library(path.join(dir, "downloads"), {
   fetchResource: resource,
   fetchToFile: saveMP4,
 });
+const mediaFolder = new MediaFolder(dir,library);
 const subtitles = new Subtitles(library, translator);
 process.once("exit", () => subtitles.process?.kill());
 const batches = new Batches(dir, library, sourceCatalog);
 setInterval(() => {
   void batches.tick().catch(() => {});
   void library.pump(playback).catch(() => {});
+  void mediaFolder.tick(subtitles.active).catch(() => {});
   void subtitles.tick().catch(() => {});
 }, 2000).unref();
 const mediaKey = () => {
@@ -235,11 +238,21 @@ async function handler(req, res) {
         return json(res, 200, {
           translation: translator.status(),
           requirePassword,
+          storage: mediaFolder.settings(),
           quotaGB: library.quota / 1024 ** 3,
           used: library.used(),
           user: upstreamUser,
           sources: await syncScope().catch(e => ({ sources: [], activeSourceId: null, unavailable: e.message })),
         });
+      if(u.pathname === "/api/storage") {
+        if(req.method === "GET")return json(res,200,mediaFolder.settings());
+        if(req.method === "POST") {
+          if(mediaFolder.active)throw Error("Wait for the current file to finish moving before changing the media folder.");
+          const a=await body(req);
+          return json(res,200,mediaFolder.configure(a.directory));
+        }
+        return json(res,405,{error:"Method not allowed"});
+      }
       if (u.pathname === "/api/sources") {
         if (req.method === "GET") {
           const snapshot = await sourceCatalog({ action: "sources" });
@@ -379,7 +392,7 @@ async function handler(req, res) {
           if (!Number.isFinite(a.position) || a.position < 0 || !Number.isFinite(a.duration) || a.duration < 0) throw Error("Invalid playback position");
           j.position = a.position; j.duration = a.duration; library.save();
         } else if (job[2] === "/cancel" && req.method === "POST") library.cancel(job[1]);
-        else if (!job[2] && req.method === "DELETE") { if(subtitles.active === job[1]) throw Error("Wait for subtitle processing before deleting this file."); library.remove(job[1]); }
+        else if (!job[2] && req.method === "DELETE") { if(subtitles.active === job[1] || mediaFolder.active === job[1]) throw Error("Wait for subtitle or media organization before deleting this file."); library.remove(job[1]); }
         else return json(res, 405, { error: "Method not allowed" });
         return json(res, 200, { ok: true });
       }
@@ -394,7 +407,7 @@ async function handler(req, res) {
         return serveFile(
           req,
           res,
-          path.join(library.dir, offline[1], "video.mp4"),
+          library.videoFile(library.jobs.find(j=>j.key===offline[1])),
           "video/mp4",
         );
       }

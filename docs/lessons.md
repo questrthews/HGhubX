@@ -255,3 +255,5 @@
 - 2026-12-11: Optional local speech dependencies must be exercised with generated audio after installation; successful imports alone miss decoder API incompatibilities. `scripts/requirements-whisper.txt` pins the verified PyAV/faster-whisper pair. Batch preparation reads actual episode IDs and persists separately from the bounded transfer queue; targeted isolated verification recorded in the household edition guide.
 
 - 2026-12-11: Combined subtitle reconciliation must cache OCR/speech evidence separately from corrected English, include the correction policy and translator identity in its checkpoint fingerprint, and preserve host-controlled timestamps. Report failed recognition channels instead of implying both succeeded.
+
+- 2026-12-11: Media-folder relocation must persist the verified canonical file before removing its source, retain restartable cleanup state, and keep subtitle readers from racing the move. Put automatic subtitle requests at the episode-queue boundary so series/saved batches inherit them. Dummy-file integrity and collision checks are recorded in the household guide.
