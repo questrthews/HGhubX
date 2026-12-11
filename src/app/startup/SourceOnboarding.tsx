@@ -44,6 +44,7 @@ export default function SourceOnboarding({
   const [lanTarget, setLanTarget] = useState<string | null>(null);
   const [subscription, setSubscription] = useState<SubscriptionPreview | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const importTextRef = useRef<HTMLTextAreaElement>(null);
 
   const notify = () => {
     notifySourceChanged();
@@ -134,6 +135,7 @@ export default function SourceOnboarding({
     try {
       const text = (await pasteText()).trim();
       if (!text) {
+        importTextRef.current?.focus();
         toast(tr("source.clipboardIsEmpty"), "info");
       } else if (text.length > DIRECT_PASTE_IMPORT_BYTES) {
         void doImport(text);
@@ -141,6 +143,7 @@ export default function SourceOnboarding({
         setDraft(text);
       }
     } catch {
+      importTextRef.current?.focus();
       toast(tr("source.failedToReadClipboardPleasePaste"), "info");
     }
   };
@@ -262,6 +265,7 @@ export default function SourceOnboarding({
                   <input ref={fileRef} type="file" accept=".json,.hgsrc,.txt" className="hidden" onChange={(e) => void onFilePick(e.target.files?.[0])} />
                 </div>
                 <TextArea
+                  ref={importTextRef}
                   aria-label={tr("common.importSource")}
                   placeholder={tr("source.importPlaceholder")}
                   value={draft}

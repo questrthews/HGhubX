@@ -15,14 +15,16 @@ export async function copyText(text: string): Promise<void> {
 
 export async function pasteText(): Promise<string> {
   if (isTauri()) {
+    let nativeError: unknown;
     try {
-      return (await readText()) ?? "";
+      const text = await readText();
+      if (text?.trim()) return text;
     } catch (error) {
-      if (navigator.clipboard?.readText) {
-        return await navigator.clipboard.readText();
-      }
-      throw error;
+      nativeError = error;
     }
+    // A native backend may report no text while the WebView can still read it.
+    if (navigator.clipboard?.readText) return await navigator.clipboard.readText();
+    throw nativeError ?? new Error(tr("shared.clipboardReadingIsUnavailableHere"));
   }
   if (!navigator.clipboard?.readText) {
     throw new Error(tr("shared.clipboardReadingIsUnavailableHere"));

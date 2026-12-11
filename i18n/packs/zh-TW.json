@@ -1872,7 +1872,7 @@
     "source.editNoteAndGroup": "編輯備註名與分組",
     "source.enabled": "已啟用：{0}",
     "source.failedOnly": "僅未通過",
-    "source.failedToReadClipboardPleasePaste": "讀取剪貼簿失敗，請手動貼上",
+    "source.failedToReadClipboardPleasePaste": "無法讀取剪貼簿，請在文字框內使用鍵盤貼上或長按選擇「貼上」。",
     "source.file": "檔案",
     "source.filterBySiteNameOrDomain": "篩選站點名稱或網域",
     "source.filterVideoSources": "篩選影片來源",

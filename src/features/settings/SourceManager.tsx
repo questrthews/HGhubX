@@ -218,6 +218,7 @@ export default function SourceManager({
   openMenuRef.current = openMenu;
   const menuId = useId();
   const fileRef = useRef<HTMLInputElement>(null);
+  const importTextRef = useRef<HTMLTextAreaElement>(null);
   const openRef = useRef(open);
   openRef.current = open;
   const checks = useSourceChecks(open);
@@ -491,6 +492,7 @@ export default function SourceManager({
     try {
       const text = (await pasteText()).trim();
       if (!text) {
+        importTextRef.current?.focus();
         toast(tr("source.clipboardIsEmpty"), "info");
       } else if (text.length > DIRECT_PASTE_IMPORT_BYTES) {
         void doImport(text);
@@ -498,6 +500,7 @@ export default function SourceManager({
         setDraft(text);
       }
     } catch {
+      importTextRef.current?.focus();
       toast(tr("source.failedToReadClipboardPleasePaste"), "info");
     }
   };
@@ -1119,6 +1122,7 @@ export default function SourceManager({
                 </p>
               )}
               <TextArea
+                ref={importTextRef}
                 aria-label={tr("common.importSource")}
                 placeholder={tr("source.importPlaceholder")}
                 value={draft}

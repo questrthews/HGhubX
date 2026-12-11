@@ -1872,7 +1872,7 @@
     "source.editNoteAndGroup": "Edit alias, note & group",
     "source.enabled": "Enabled: {0}",
     "source.failedOnly": "Failed Only",
-    "source.failedToReadClipboardPleasePaste": "Failed to read clipboard; please paste manually",
+    "source.failedToReadClipboardPleasePaste": "Clipboard access is unavailable. Paste directly into the text box using your keyboard or the touch Paste menu.",
     "source.file": "File",
     "source.filterBySiteNameOrDomain": "Filter by site name or domain",
     "source.filterVideoSources": "Filter video sources",

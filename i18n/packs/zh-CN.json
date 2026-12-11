@@ -1872,7 +1872,7 @@
     "source.editNoteAndGroup": "编辑备注名与分组",
     "source.enabled": "已启用视频源：{0}",
     "source.failedOnly": "仅未通过",
-    "source.failedToReadClipboardPleasePaste": "读取剪贴板失败，请手动粘贴",
+    "source.failedToReadClipboardPleasePaste": "无法读取剪贴板，请在文本框内使用键盘粘贴或长按选择「粘贴」。",
     "source.file": "文件",
     "source.filterBySiteNameOrDomain": "筛选站点名称或域名",
     "source.filterVideoSources": "筛选视频源",
