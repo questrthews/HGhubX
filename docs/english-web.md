@@ -1,6 +1,6 @@
 # English household edition: Windows and iPad
 
-This edition is based on current HGhubX 3.8.0 development code, with the English household library carried over from the earlier fork. The launcher starts the native Windows application and the local web service together. The native application keeps its source manager, subscriptions, site verification, account support, and current media engine. A second native window displays the English library; iPad Safari opens the same interface over your LAN.
+This edition is based on HGhubX 3.8.2 and newer upstream main changes, with the English household library carried over from the earlier fork. The launcher starts the native Windows application and the local web service together. The native application keeps its source manager, subscriptions, site verification, account support, and current media engine. A second native window displays the English library; iPad Safari opens the same interface over your LAN.
 
 ## Start
 
@@ -14,7 +14,7 @@ The combined edition requires Node 22+, FFmpeg/FFprobe, and a built native execu
 
 The newer upstream no longer includes its former catalog. Import a compatible HGhubX v1 package, share code or URL in Settings → Sources. The Windows source manager also handles compatible MacCMS/MoonTV/LunaTV/TVBox subscriptions and site verification. Imported packages use the existing native validation and QuickJS sandbox. No source scripts execute in Node or Safari. Source sign-in and interactive site verification happen in the Windows app and are shared by its plugin host.
 
-Source packages and source updates are separate from application updates. There is no bundled official directory of working online sources. The public playback sample used during verification is a diagnostic clip, not a replacement catalog.
+Stock app checks and desktop installation are disabled by the default Rust `household-build` feature. Update the household executable by integrating upstream changes and rebuilding it with the bridge. Source package update checks remain available. There is no bundled official directory of working online sources. The public playback sample used during verification is a diagnostic clip, not a replacement catalog.
 
 New web favorites and watch history are separated by source ID. The previous `state.json` remains intact; it is not attached to an unrelated source with potentially colliding numeric video IDs. Existing downloaded files remain visible and playable regardless of the active source. Offline positions belong to the downloaded file, and automatic next-episode playback only selects files from the same source. Retrying an old job requires its original source; legacy jobs cannot silently fetch the same numeric ID from a different plugin.
 
@@ -117,3 +117,5 @@ Verification used synthetic scripts and local dummy files: actual 14B inference 
 The newer Qwen3.5-35B-A3B is available, but its standard Ollama package is about 22 GB. Its roughly 3B active parameters per token reduce compute, not the memory required to retain all weights. On a 16 GB 4080 that standard package requires offloading or a smaller quantization. It was not downloaded or selected in this update; the installed 14B is a working all-GPU baseline rather than a claim that it is the best possible translation model.
 
 When earlier episodes have completed this pipeline, their continuity notes are carried forward for the same source ID and title ID. Only notes from an earlier episode number are used; unrelated sources and future episodes are excluded. This helps series terminology and character consistency but does not claim to read episodes that have not been downloaded/processed.
+
+If subtitle translation still contains source characters after draft repair, the worker retries with the original cue alone. If that also fails, it retains the timestamp and marks the line `[unclear]`. If a scene returns invalid wording edits, the worker keeps its validated English drafts. Both results are reported in Downloads. Connection and provider failures remain retryable. The first startup with this fix requeues the earlier untranslated-character failure once and resumes the existing v5 checkpoint.

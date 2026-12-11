@@ -35,6 +35,11 @@ export class Subtitles {
     this.python = env.HGHUB_WHISPER_PYTHON || path.join(root,"runtime.local","whisper", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
     for (const j of library.jobs) {
       if (j.status === "complete" && (!j.subtitles || (j.subtitles.status === "complete" && j.subtitles.version !== 5) || (j.subtitles.status === "failed" && j.subtitles.pipelineVersion !== 5))) j.subtitles = {status:"queued",done:0,pipelineVersion:5};
+      if (j.status === "complete" && j.subtitles?.status === "failed" &&
+          j.subtitles.retryRevision !== 1 && /^(?:Subtitle translation still contains untranslated characters|A script cue was not translated into English)/.test(j.subtitles.error || "")) {
+        j.subtitles.status = "queued";
+        delete j.subtitles.error;
+      }
       if (running.includes(j.subtitles?.status)) j.subtitles.status = "queued";
     }
   }
@@ -71,6 +76,7 @@ export class Subtitles {
     if (!job) return;
     this.active = job.key;
     job.subtitles.pipelineVersion=5;
+    job.subtitles.retryRevision = 1;
     const dir = path.join(this.library.dir, job.key);
     const transcript = path.join(dir,"transcript.json"), optical = path.join(dir,"ocr.json");
     const embeddedFile=path.join(dir,"embedded.json");
@@ -132,7 +138,12 @@ export class Subtitles {
           if(cue.noise.forceOmit)cue.draft="[no dialogue]";
           else {
             const {english,draft,polished,...evidence}=cue;
-            cue.draft=await this.translator.reconcileSubtitle({...evidence,storyContext:data.storyContext,sceneContext:sceneFor.get(cue.id)});
+            try {
+              cue.draft = await this.translator.reconcileSubtitle({...evidence, storyContext:data.storyContext, sceneContext:sceneFor.get(cue.id)});
+            } catch (error) {
+              if (!["SUBTITLE_NOT_ENGLISH", "TRANSLATION_INVALID_OUTPUT"].includes(error.code)) throw error;
+              cue.draft = "[unclear]";
+            }
           }
           if(cue.draft === "[no dialogue]" && !cue.noise.allowOmit) {
             cue.noise.reasons.push("recognition marked non-dialogue; check against scene context");cue.noise.allowOmit=true;
@@ -143,7 +154,7 @@ export class Subtitles {
         }
         job.subtitles.done=i+1;this.library.save();
       }
-      const polishedScenes=scriptGroups(data.cues.map(c=>({id:c.id,english:c.draft,sourceText:c.text,noise:c.noise})),{maxItems:12,maxCharacters:4800});
+      const polishedScenes=scriptGroups(data.cues.map(c=>({id:c.id,english:c.draft,sourceText:c.draft === "[unclear]" ? "" : c.text,noise:c.noise})),{maxItems:12,maxCharacters:4800});
       let completed=0;
       const byId=new Map(data.cues.map(c=>[c.id,c]));
       for(let i=0;i<polishedScenes.length;i++) {
@@ -153,11 +164,20 @@ export class Subtitles {
           job.subtitles.status="polishing";this.library.save();
           const previous=polishedScenes[i-1]?.slice(-2).map(l=>l.english).join(" ") || "";
           const next=polishedScenes[i+1]?.slice(0,2).map(l=>l.english).join(" ") || "";
-          const output=await this.translator.polishScene(scene,data.storyContext,previous,next);
+          let output;
+          try {
+            output = await this.translator.polishScene(scene, data.storyContext, previous, next);
+          } catch (error) {
+            if (!["SUBTITLE_NOT_ENGLISH", "TRANSLATION_INVALID_OUTPUT"].includes(error.code)) throw error;
+            output = scene.map(line => ({id: line.id, translation: line.english}));
+            for (const line of scene) byId.get(line.id).usedDraft = true;
+          }
           if(!exists())return;
           for(const line of output) {
             const cue=byId.get(line.id);
-            cue.english=line.translation;cue.polished=true;cue.omitted=!!line.omit || line.translation === "[no dialogue]";
+            cue.english = cue.draft === "[unclear]" ? "[unclear]" : line.translation;
+            cue.polished = true;
+            cue.omitted = cue.english === "[no dialogue]";
           }
           saveJson(checkpoint,data);
         }
@@ -167,6 +187,9 @@ export class Subtitles {
       const embeddedCount=data.cues.filter(c=>c.source === "embedded").length;
       if(embeddedCount!==embedded.segments.length)throw Error("Embedded subtitle coverage is incomplete; output was not published.");
       job.subtitles.coverage={embedded:embeddedCount,translated:data.cues.filter(c=>isEnglishSubtitle(c.english)).length,total:data.cues.length,omitted:data.cues.filter(c=>c.omitted).length};
+      const unclear = data.cues.filter(c => c.english === "[unclear]").length;
+      if (unclear) warnings.push(`${unclear} subtitle ${unclear === 1 ? "line is" : "lines are"} marked [unclear] because a translation could not be recovered.`);
+      if (data.cues.some(c => c.usedDraft)) warnings.push("Some scenes kept their English translation because the wording pass returned invalid output.");
       const target = path.join(dir,"english.vtt"), text = webvtt(data.cues);
       this.library.room(Buffer.byteLength(text));
       fs.writeFileSync(target+".tmp",text); fs.renameSync(target+".tmp",target);
