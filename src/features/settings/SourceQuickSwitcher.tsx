@@ -1,5 +1,6 @@
+import { sourceProfile } from "../../shared/model/sourceProfiles";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { api, hasBrowsableSourceOrigin, isMobile, type SourceStateSnapshot } from "../../shared/api/api";
+import { api, hasBrowsableSourceOrigin, hostOf, isMobile, type SourceStateSnapshot } from "../../shared/api/api";
 import { tracePlayback } from "../../shared/diagnostics/playbackDiagnostics";
 import { openSiteAccess } from "../../shared/model/quickOverlays";
 import { useSourceState, useToast } from "../../shared/model/store";
@@ -90,7 +91,7 @@ export default function SourceQuickSwitcher({ open, onClose, onManage }: {
       return;
     }
     const refreshOrg = () => {
-      try { setOrganization(readSourceOrganization()); } catch { /* 保留默认排序 */ }
+      try { setOrganization({ ...readSourceOrganization() }); } catch { /* 保留默认排序 */ }
     };
     const refreshChecks = () => {
       try { setChecks(readSourceChecks()); } catch { /* 忽略损坏的检测缓存，绝不发网络探测 */ }
@@ -295,7 +296,9 @@ export default function SourceQuickSwitcher({ open, onClose, onManage }: {
               {orderedSources.map((src) => {
                 const entry = organizationEntry(organization, src.id);
                 const displayName = sourceDisplayName(src, organization);
-                const origName = entry.alias && entry.alias !== src.name ? src.name : "";
+                const origName = displayName !== src.name ? src.name : "";
+                const profile = sourceProfile(src);
+                const sourceHost = src.origins[0] ? hostOf(src.origins[0]) : "";
                 const groupName = entry.groupId ? groupNames.get(entry.groupId) : undefined;
                 const checkResult = sourceCheckFor(checks, src);
                 const healthLabel = checkResult
@@ -352,10 +355,14 @@ export default function SourceQuickSwitcher({ open, onClose, onManage }: {
                           <span className="shrink-0 px-1.5 py-0.5 rounded-full bg-s3 text-[10px] font-medium text-mut">{tr("common.demo")}</span>
                         )}
                       </div>
-                      {(groupName || origName || entry.note) && (
+                      {profile?.summary && <div className="text-[12px] text-mut line-clamp-2">{profile.summary}</div>}
+                      {profile?.checkStatus === "unavailable" && <div className="text-[11px] text-amber">{tr("settings.couldNotConnectThisTime")}</div>}
+                      {profile?.sampleText && <div className="text-[11px] text-dim line-clamp-2">{profile.sampleText}</div>}
+                      {(groupName || origName || entry.note || sourceHost) && (
                         <div className="flex items-center gap-1.5 min-w-0 text-[12px] text-mut">
                           {groupName && <span className="shrink-0 px-1.5 py-px rounded-md bg-s3 text-[11px]">{groupName}</span>}
                           {origName && <span className="shrink-0 truncate max-w-[45%]">{origName}</span>}
+                          {sourceHost && <span className="truncate">{sourceHost}</span>}
                           {entry.note && <span className="truncate">{entry.note}</span>}
                         </div>
                       )}

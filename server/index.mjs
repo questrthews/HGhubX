@@ -10,6 +10,7 @@ import { catalog as sourceCatalog, playback, resource, bridge, isHLS, segmentPat
 import { request } from "./network.mjs";
 import { Library } from "./library.mjs";
 import { Translator } from "./translation.mjs";
+import { SourceProfiles } from "./source-profiles.mjs";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const dir = path.resolve(
   process.env.HGHUB_DATA || path.join(os.homedir(), "HGhubX-Library"),
@@ -56,7 +57,7 @@ const defaults = {
 let state = { ...defaults };
 let scopeId = "legacy";
 async function syncScope() {
-  const sources = await sourceCatalog({ action: "sources" });
+  const sources = profiles.decorate(await sourceCatalog({ action: "sources" }));
   const id = sources.activeSourceId || "no-source";
   if (id !== scopeId) {
     scopeId = id;
@@ -70,6 +71,7 @@ try {
   state = { ...state, ...JSON.parse(fs.readFileSync(stateFile, "utf8")) };
 } catch {}
 const translator = new Translator(dir);
+const profiles = new SourceProfiles(dir, translator, id => sourceCatalog({ action: "sourceOverview", id }));
 const library = new Library(path.join(dir, "downloads"), {
   quotaGB: Number(process.env.HGHUB_QUOTA_GB || 20),
   minFreeGB: 1,
@@ -229,7 +231,11 @@ async function handler(req, res) {
           sources: await syncScope().catch(e => ({ sources: [], activeSourceId: null, unavailable: e.message })),
         });
       if (u.pathname === "/api/sources") {
-        if (req.method === "GET") return json(res, 200, await sourceCatalog({ action: "sources" }));
+        if (req.method === "GET") {
+          const snapshot = await sourceCatalog({ action: "sources" });
+          profiles.inspectMissing(snapshot);
+          return json(res, 200, profiles.decorate(snapshot));
+        }
         if (req.method === "POST") {
           const a = await body(req, 8 * 1024 * 1024);
           if (!["sourceImport", "sourceActivate"].includes(a.action)) throw Error("Unsupported source action");

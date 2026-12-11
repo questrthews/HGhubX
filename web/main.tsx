@@ -7,6 +7,8 @@ import React, {
 } from "react";
 import { createRoot } from "react-dom/client";
 import Player from "./Player";
+import Sources from "./Sources";
+import { englishSourceName } from "../src/shared/model/sourceProfiles";
 import { PlaybackSources, sourceFor } from "./playback";
 import "./style.css";
 type Video = {
@@ -493,6 +495,7 @@ function App() {
             </button>
           ))}
         </nav>
+        <Sources initial={status.sources} onError={tell} onManage={() => { setTab("settings"); setDetail(null); setOffline(null); }} />
         {error && (
           <div role="alert" className="error">
             {error}
@@ -1024,7 +1027,8 @@ function App() {
                 {status.sources?.unavailable && <p role="alert">{status.sources.unavailable}</p>}
                 <p>Import a source package or subscription in the Windows app. Installed sources are shared with this iPad interface. Complete site sign-in and verification in the Windows app.</p>
                 {(status.sources?.sources || []).map((source: any) => <div key={source.id} className="toolbar">
-                  <strong>{source.name}</strong><span>{source.version}</span>
+                  <strong>{englishSourceName(source)}</strong>
+                  {source.name !== englishSourceName(source) && <span className="muted">{source.name}</span>}<span>{source.version}</span>
                   <button disabled={source.active} onClick={async () => {
                     try { await api("/api/sources", { action: "sourceActivate", id: source.id }); location.reload(); } catch (e) { tell(e); }
                   }}>{source.active ? "Active" : "Use this source"}</button>

@@ -1,3 +1,4 @@
+import { englishSourceName } from "../../shared/model/sourceProfiles";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
@@ -87,6 +88,7 @@ export default function SubscriptionPicker({
     if (!kw) return preview.items;
     return preview.items.filter(
       (item) =>
+        englishSourceName(item).toLowerCase().includes(kw) ||
         item.name.toLowerCase().includes(kw) ||
         item.api.toLowerCase().includes(kw) ||
         item.key.toLowerCase().includes(kw),
@@ -315,13 +317,14 @@ export default function SubscriptionPicker({
               />
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-1.5">
-                  <span className="text-[12.5px] font-medium text-on truncate">{item.name}</span>
+                  <span className="text-[12.5px] font-medium text-on truncate">{englishSourceName(item)}</span>
                   {item.installed && (
                     <span className="shrink-0 text-[10px] px-1.5 py-0.5 rounded bg-s4 text-mut">
                       {tr("i18n.installed")}
                     </span>
                   )}
                 </div>
+                {englishSourceName(item) !== item.name && <div className="text-[11px] text-mut truncate">{item.name}</div>}
                 <div className="text-[11px] text-dim font-mono truncate">{hostOf(item.api)}</div>
               </div>
               {testing ? (

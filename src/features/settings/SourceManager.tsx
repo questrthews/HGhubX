@@ -316,7 +316,7 @@ export default function SourceManager({
     if (!open) return;
     const refresh = () => {
       try {
-        setOrganization(readSourceOrganization());
+        setOrganization({ ...readSourceOrganization() });
         setOrganizationError("");
       } catch {
         setOrganizationError(tr("source.couldNotLoadVideoSourcePreferences"));
@@ -1440,7 +1440,7 @@ export default function SourceManager({
                       })()}
                       {groupName && <span className="src-badge src-badge-group">{groupName}</span>}
                     </div>
-                    {entry.alias && entry.alias !== src.name && (
+                    {displayName !== src.name && (
                       <div className="text-[11.5px] text-mut truncate mt-0.5">{src.name}</div>
                     )}
                   </div>

@@ -1,3 +1,5 @@
+import { api } from "../api/api";
+import { watchSourceProfiles } from "./sourceProfiles";
 import { useEffect, useState } from "react";
 import { STORAGE_KEYS } from "../storage/storage";
 import { EMPTY_ORGANIZATION, readSourceOrganization, type SourceOrganization } from "./sourceOrganization";
@@ -13,10 +15,12 @@ function readSafe(): SourceOrganization {
 export function useSourceOrganization(): SourceOrganization {
   const [organization, setOrganization] = useState<SourceOrganization>(readSafe);
 
+  useEffect(() => watchSourceProfiles(() => api.sourceProfiles()), []);
+
   useEffect(() => {
     const refresh = () => {
       try {
-        setOrganization(readSourceOrganization());
+        setOrganization({ ...readSourceOrganization() });
       } catch {
         // Keep last valid in-memory state if storage is malformed.
       }

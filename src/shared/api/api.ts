@@ -1,3 +1,4 @@
+import type { SourceProfile } from "../model/sourceProfiles";
 import { invoke, type Channel } from "@tauri-apps/api/core";
 import { tracePlayback } from "../diagnostics/playbackDiagnostics";
 import type {
@@ -459,6 +460,7 @@ export const api = {
   proxyTest: (mode: ProxyMode, url: string) => call<ProxyProbe>("proxy_test", { mode, url }),
 
   /* 视频源插件（QuickJS 沙箱 + 剪贴板口令 / JSON / 链接导入） */
+  sourceProfiles: () => call<Record<string, SourceProfile>>("source_profiles"),
   sourceState: () => call<SourceStateSnapshot>("source_state"),
   sourceImport: (input: string, activate = false) =>
     call<InstalledSourceSummary>("source_import", { input, activate }),

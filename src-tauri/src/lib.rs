@@ -864,6 +864,7 @@ pub fn run() {
         .invoke_handler({
             let handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
             api::platform::app_boot,
+            source::overview::source_profiles,
             media_http_origin,
             media_stats::media_rx_bytes,
             set_back_intercept,

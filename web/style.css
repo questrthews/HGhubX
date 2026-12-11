@@ -357,3 +357,19 @@ form > input {
 }
 
 textarea { display: block; box-sizing: border-box; width: 100%; min-height: 6rem; padding: .7rem; border: 1px solid #38415a; border-radius: .7rem; color: inherit; background: #20283b; font: inherit; resize: vertical; }
+
+.source-switcher { margin: 1rem auto; max-width: 1200px; padding: 0 1rem; }
+.source-current { display: flex; gap: 1rem; justify-content: space-between; align-items: center; padding: 1rem; border: 1px solid #354057; border-radius: 12px; background: #171f30; }
+.source-current > div { display: grid; gap: .35rem; min-width: 0; }
+.source-current strong { font-size: 1.15rem; overflow-wrap: anywhere; }
+.source-current button { flex-shrink: 0; }
+.source-current small { color: #bac8dc; }
+.source-picker { padding: 1rem; border: 1px solid #354057; border-top: 0; border-radius: 0 0 12px 12px; }
+.source-picker .toolbar input { flex: 1; min-width: 160px; }
+.source-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: .75rem; max-height: 65vh; overflow-y: auto; }
+.source-card { display: flex; flex-direction: column; gap: .45rem; text-align: left; line-height: 1.4; padding: 1rem; }
+.source-card.active { border-color: #65d8cd; box-shadow: inset 0 0 0 1px #65d8cd; }
+.source-card strong { color: #8ee8dc; font-size: 1.05rem; }
+.source-original, .source-host { color: #aebbd0; font-size: .85rem; overflow-wrap: anywhere; }
+.source-action { margin-top: auto; padding-top: .4rem; font-weight: 600; }
+@media(max-width: 520px) { .source-current { align-items: flex-start; flex-direction: column; } .source-current button { width: 100%; } }

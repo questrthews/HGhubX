@@ -1,3 +1,4 @@
+import { englishSourceName } from "./sourceProfiles";
 import { tr } from "../i18n";
 import { STORAGE_KEYS } from "../storage/storage";
 import type { InstalledSourceSummary } from "../api/api";
@@ -20,7 +21,7 @@ const EMPTY_ENTRY: SourceOrganizationEntry = { pinned: false, alias: "", note: "
 export const organizationEntry = (state: SourceOrganization, sourceId: string) => state.entries.get(sourceId) ?? EMPTY_ENTRY;
 export const normalizeSourceAlias = (raw: string) => raw.replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim().slice(0, SOURCE_ALIAS_LIMIT);
 export const sourceDisplayName = (source: { id: string; name: string }, state: SourceOrganization) =>
-  organizationEntry(state, source.id).alias || source.name;
+  organizationEntry(state, source.id).alias || englishSourceName(source);
 export const isSourceCheckFailed = (entry?: { result: SourceCheckStatus }) => !!entry && entry.result !== "passed";
 
 export class SourceOrganizationInputError extends Error {}
@@ -163,8 +164,9 @@ export function filterOrganizedSources(
     } else if (filter === "pinned" ? !entry.pinned
       : filter === "ungrouped" ? entry.groupId !== null
         : filter !== "all" && entry.groupId !== filter) return false;
-    return !kw || [source.name, entry.alias, source.id, entry.note, groups.get(entry.groupId ?? "") ?? "", ...source.origins]
+    return !kw || [sourceDisplayName(source, state), source.name, entry.alias, source.id, entry.note, groups.get(entry.groupId ?? "") ?? "", ...source.origins]
       .some(value => value.toLowerCase().includes(kw));
   });
-  return sortSourcesWithPinned(matches, state);
+  return sortSourcesWithPinned(matches.sort((a, b) => Number(b.active) - Number(a.active)
+    || sourceDisplayName(a, state).localeCompare(sourceDisplayName(b, state))), state);
 }

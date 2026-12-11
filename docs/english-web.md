@@ -40,3 +40,9 @@ No router port forwarding is needed. As requested, password-free LAN users can m
 ## Migration verification (2026-12-11)
 
 Native/frontend builds completed successfully. The existing custom backend suite passed 15 checks and browser suite passed 2 checks. Public MP4 and short HLS clips streamed, downloaded, replayed, and fully decoded with FFmpeg; the user confirmed both formats on the iPad. All three existing downloaded files retained their SHA-256 hashes and lengths. Ollama returned clean English text. i18n, language packs, relative documentation links, shell purity, and size budgets passed. The targeted Rust unit-test executable compiled but failed to start with Windows `0xc0000139 STATUS_ENTRYPOINT_NOT_FOUND`; no Rust unit-test pass is claimed.
+
+## Quick source switching and source descriptions
+
+Use **Change source** above browsing to search installed sources by English name, original name, host, or content type. Cards show the original name and hostname for disambiguation. Source switches use the same native source host and preserve per-source favorites/progress.
+
+English source labels are cached through the configured translator and shared with the native source picker. User-chosen native aliases take priority. Content descriptions use actual listed categories and a cached sample of at most six recent catalog entries. Checks run one source at a time, once per day; failures remain clearly marked. They never activate an inactive source or download media. A sample describes what was observed, not everything the source might contain.

@@ -129,6 +129,9 @@ async fn dispatch(app: &tauri::AppHandle, input: Value) -> Result<Value, String>
         }
         return Ok(json!({ "ok": true }));
     }
+    if action == "sourceOverview" {
+        return crate::source::overview::inspect(input["id"].as_str().unwrap_or("")).await;
+    }
     if action == "sources" { return serde_json::to_value(crate::source::commands::source_state().await?).map_err(|_| crate::i18n_err::key("error.webBridgeFailed")); }
     if action == "sourceImport" {
         return serde_json::to_value(crate::source::commands::source_import(input["input"].as_str().unwrap_or("").to_string(), Some(false)).await?).map_err(|_| crate::i18n_err::key("error.webBridgeFailed"));
