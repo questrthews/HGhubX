@@ -183,7 +183,7 @@ test("English UI: responsive browsing, translation, favorites and selected episo
     await page.locator(".episodes input").nth(1).check();
     await page.getByRole("button", { name: "Queue 1 selected" }).click();
     assert.equal(jobs[1].ep, 2);
-    await page.getByRole("button", { name: "Downloads", exact: true }).click();
+    await page.getByRole("button", { name: /^Queue(?: \(\d+\))?$/ }).click();
     await page.getByText("Episode 2 · best available · queued").waitFor();
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole("button", { name: "Browse", exact: true }).click();
