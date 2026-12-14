@@ -248,4 +248,4 @@ pnpm test:playback --scenarios tv
 
 家庭网页版的批量下载计划保存在本地资料目录 `download-batches.json`，与 `downloads/library.json` 的有界单集队列分离；`server/batches.mjs` 按源 ID 恢复计划并保留真实集号。生成字幕的识别结果、翻译断点与 WebVTT 放在下载文件的 UUID 子目录。取消计划只停止继续加入任务，不删除既有文件。操作与重启语义见 [家庭网页版](../english-web.md#series-downloads-and-generated-english-subtitles)。
 
-家庭媒体目录由 `server/media-folder.mjs` 与资料目录 `media-settings.json` 管理，可在网页设置修改；内部下载暂存/识别断点仍在资料目录。已完成视频经摘要核验后迁移到可读剧集路径，任务持久化 canonical 路径后才清理旧视频，离线读取、删除和识别均使用该路径。侧挂 `.eng.srt` / `.eng.vtt` 与视频同名。队列层默认请求字幕，使单集和批量任务行为一致。
+家庭媒体目录由 `server/media-folder.mjs` 与资料目录 `media-settings.json` 管理，可在网页设置修改；内部下载暂存/识别断点仍在资料目录。已完成视频经摘要核验后迁移到可读剧集路径，任务持久化 canonical 路径后才清理旧视频，离线读取、删除和识别均使用该路径。侧挂 `.eng.srt` / `.eng.vtt` 与视频同名。自动字幕默认关闭，设置与媒体目录一并持久化；单集和批量下载共用该设置。媒体整理为同源同剧集持久化英文标题，旧目录通过校验复制迁移。

@@ -10,37 +10,76 @@ export function mediaPath(job) {
   if (!file.startsWith(root + path.sep) || !path.basename(file).includes(job.key)) throw Error("Invalid recorded media path");
   return file;
 }
+const alreadyEnglish = title => /[a-z]/i.test(title)
+  && !Array.from(title).some(c => /\p{Letter}/u.test(c) && !/\p{Script=Latin}/u.test(c));
+const samePath = (a, b) => process.platform === "win32"
+  ? path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase()
+  : path.resolve(a) === path.resolve(b);
+const subtitleSuffixes = [".eng.srt", ".eng.vtt"];
+const seriesMatch = (a, b) => a.id === b.id && (a.sourceId || "legacy") === (b.sourceId || "legacy");
 const digest = async file => {
   const hash = crypto.createHash("sha256");
   for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
   return hash.digest("hex");
 };
 export class MediaFolder {
-  constructor(dir,library,env=process.env) {
+  constructor(dir,library,env=process.env,translator) {
     this.library=library;
+    this.translator = translator;
     this.file=path.join(dir,"media-settings.json");
     this.active=null;
     let settings={};
     try {settings=JSON.parse(fs.readFileSync(this.file,"utf8"));} catch(e) {if(e.code!=="ENOENT")throw e;}
+    this.automaticSubtitles = settings.automaticSubtitles === true;
     this.root=path.resolve(settings.directory || env.HGHUB_MEDIA_DIR || path.join(dir,"Media"));
     fs.mkdirSync(this.root,{recursive:true});
   }
-  settings() {return {directory:this.root,internalDirectory:this.library.dir,automaticSubtitles:true};}
-  configure(directory) {
-    if(typeof directory!=="string" || !path.isAbsolute(directory.trim()) || directory.length>1000)throw Error("Enter a full local or network folder path.");
-    const target=path.resolve(directory.trim());
-    if(target===this.library.dir || target.startsWith(this.library.dir+path.sep))throw Error("Choose a media folder outside the internal downloads folder.");
-    fs.mkdirSync(target,{recursive:true});
-    const probe=path.join(target,".hghubx-write-"+crypto.randomUUID());
-    fs.writeFileSync(probe,"",{flag:"wx"});fs.unlinkSync(probe);
-    fs.writeFileSync(this.file+".tmp",JSON.stringify({directory:target}));fs.renameSync(this.file+".tmp",this.file);
-    this.root=target;
-    for(const j of this.library.jobs)delete j.storageError;
-    this.library.save();
+  settings() {
+    return {directory:this.root, internalDirectory:this.library.dir, automaticSubtitles:this.automaticSubtitles};
+  }
+  configure(directory, automaticSubtitles) {
+    if (automaticSubtitles !== undefined && typeof automaticSubtitles !== "boolean") {
+      throw Error("Automatic subtitles must be on or off.");
+    }
+    let target = this.root;
+    if (directory !== undefined) {
+      if (typeof directory !== "string" || !path.isAbsolute(directory.trim()) || directory.length > 1000) {
+        throw Error("Enter a full local or network folder path.");
+      }
+      target = path.resolve(directory.trim());
+      if(target===this.library.dir || target.startsWith(this.library.dir+path.sep))throw Error("Choose a media folder outside the internal downloads folder.");
+      fs.mkdirSync(target,{recursive:true});
+      const probe=path.join(target,".hghubx-write-"+crypto.randomUUID());
+      fs.writeFileSync(probe,"",{flag:"wx"});fs.unlinkSync(probe);
+    }
+    const next = automaticSubtitles ?? this.automaticSubtitles;
+    fs.writeFileSync(this.file+".tmp", JSON.stringify({directory:target, automaticSubtitles:next}));
+    fs.renameSync(this.file+".tmp",this.file);
+    this.root = target;
+    this.automaticSubtitles = next;
+    if (directory !== undefined) {
+      for (const job of this.library.jobs) {
+        delete job.storageError;
+        delete job.mediaTitleRetryAt;
+      }
+      this.library.save();
+    }
     return this.settings();
   }
-  target(job) {
-    const title=safeName(job.title), source=crypto.createHash("sha256").update(job.sourceId || "legacy").digest("hex").slice(0,8);
+  async seriesTitle(job) {
+    const matching = this.library.jobs.filter(other => seriesMatch(job, other));
+    const known = matching.find(other => alreadyEnglish(other.mediaTitle || ""))?.mediaTitle;
+    if (known) return known;
+    const original = matching.find(other => other.title && !alreadyEnglish(other.title))?.title
+      || job.title || `Video ${job.id}`;
+    if (alreadyEnglish(original)) return safeName(original);
+    if (!this.translator?.status().configured) throw Error("Configure English translation to organize this title.");
+    const translated = safeName(await this.translator.translate(original, "English", true, "plex-title-v1"));
+    if (!alreadyEnglish(translated)) throw Error("The media title could not be translated to English.");
+    return translated;
+  }
+  target(job, title) {
+    const source=crypto.createHash("sha256").update(job.sourceId || "legacy").digest("hex").slice(0,8);
     return path.join(this.root,`${title} [${source}-${job.id}]`,"Season 01",`${title} - S01E${String(job.ep).padStart(2,"0")} - ${job.key}.mp4`);
   }
   async sidecars(job) {
@@ -63,15 +102,24 @@ export class MediaFolder {
   }
   async tick(subtitleActive) {
     if(this.active)return;
-    const job=this.library.jobs.find(j=>j.status==="complete" && j.key!==subtitleActive && !j.storageError &&
-      (j.mediaNeedsCleanup || !j.media || path.resolve(j.media.root)!==this.root || (j.subtitles?.status==="complete" && j.exportedSubtitleAt !== (j.subtitles.completedAt || 1))));
+    const job=this.library.jobs.find(j=>j.status==="complete" && j.key!==subtitleActive && (!j.storageError || (j.mediaTitleRetryAt || Infinity) <= Date.now()) &&
+      (j.mediaNeedsCleanup || !j.media || !j.mediaTitle || !samePath(j.media.root, this.root) || (j.subtitles?.status==="complete" && j.exportedSubtitleAt !== (j.subtitles.completedAt || 1))));
     if(!job)return;
     this.active=job.key;job.organizing=true;
     let staged=null;
     try {
       const old=mediaPath(job), input=old || path.join(this.library.dir,job.key,"video.mp4");
-      const target=old && path.resolve(job.media.root)===this.root ? old : this.target(job);
-      if(input!==target) {
+      let title;
+      try {
+        title = await this.seriesTitle(job);
+      } catch (error) {
+        job.mediaTitleRetryAt = Date.now() + 60000;
+        throw error;
+      }
+      delete job.mediaTitleRetryAt;
+      const desired = this.target(job, title);
+      const target = job.mediaNeedsCleanup && old ? old : desired;
+      if (!samePath(input, target)) {
         fs.mkdirSync(path.dirname(target),{recursive:true});
         if(!fs.existsSync(target)) {
           staged=target+".partial";
@@ -83,21 +131,49 @@ export class MediaFolder {
           if(await digest(input)!==await digest(temp))throw Error("Media copy verification failed; original retained.");
           await fs.promises.rename(temp,target);
         } else if(await digest(input)!==await digest(target))throw Error("A different media file already exists; original retained.");
+        if (old) {
+          for (const suffix of subtitleSuffixes) {
+            const previousSidecar = old.slice(0,-4) + suffix;
+            const nextSidecar = target.slice(0,-4) + suffix;
+            if (fs.existsSync(previousSidecar) && !fs.existsSync(nextSidecar)) {
+              const temp = nextSidecar + ".moving";
+              await fs.promises.copyFile(previousSidecar, temp);
+              await fs.promises.rename(temp, nextSidecar);
+            }
+          }
+        }
         const previous=job.media;
+        job.mediaTitle = title;
         job.mediaPrevious=previous || null; job.mediaNeedsCleanup=true;
         job.media={root:this.root,relative:path.relative(this.root,target)};
         this.library.save(); // Persist the new canonical path before removing the verified original.
         await this.sidecars(job);
-      } else await this.sidecars(job);
+      } else {
+        if (samePath(target, desired)) job.mediaTitle = title;
+        await this.sidecars(job);
+      }
       if(job.mediaNeedsCleanup) {
         const previous=job.mediaPrevious ? mediaPath({...job,media:job.mediaPrevious}) : path.join(this.library.dir,job.key,"video.mp4");
         const canonical=mediaPath(job);
-        if(previous!==canonical && fs.existsSync(previous)) {
-          if(await digest(previous)!==await digest(canonical))throw Error("Original cleanup deferred because file verification failed.");
+        if (!samePath(previous, canonical) && fs.existsSync(previous)) {
+          if (await digest(previous) !== await digest(canonical)) throw Error("Original cleanup deferred because file verification failed.");
           await fs.promises.unlink(previous);
-          if(job.mediaPrevious)for(const suffix of [".eng.srt",".eng.vtt"]) {
-            const sidecar=previous.slice(0,-4)+suffix;
-            if(fs.existsSync(sidecar))await fs.promises.unlink(sidecar);
+        }
+        if (job.mediaPrevious && !samePath(previous, canonical)) {
+          for (const suffix of subtitleSuffixes) {
+            const sidecar = previous.slice(0,-4) + suffix;
+            const replacement = canonical.slice(0,-4) + suffix;
+            if (fs.existsSync(sidecar) && fs.existsSync(replacement)
+              && await digest(sidecar) === await digest(replacement)) {
+              await fs.promises.unlink(sidecar);
+            }
+          }
+          // Remove only empty organizer-created folders. Other Plex assets stay in place.
+          const season = path.dirname(previous);
+          const series = path.dirname(season);
+          if (path.basename(season) === "Season 01" && samePath(path.dirname(series), job.mediaPrevious.root)) {
+            await fs.promises.rmdir(season).catch(() => {});
+            await fs.promises.rmdir(series).catch(() => {});
           }
         }
         delete job.mediaNeedsCleanup;delete job.mediaPrevious;

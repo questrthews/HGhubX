@@ -94,20 +94,42 @@ function translated(text: string) {
   return p;
 }
 function subtitleStatus(status: string) {
-  return ({"reading-story":"Reading the full script for context","reading-embedded":"Reading existing subtitles","transcribing":"Recognizing speech","reading-subtitles":"Reading onscreen text","reconciling":"Translating and correcting","polishing":"Improving scene wording","waiting-download":"Waiting for download","queued":"Queued","complete":"Ready","failed":"Needs retry"} as Record<string,string>)[status] || status;
+  return ({"reading-story":"Reading the full script for context","reading-embedded":"Reading existing subtitles","transcribing":"Recognizing speech","reading-subtitles":"Reading onscreen text","reconciling":"Translating and correcting","polishing":"Improving scene wording","waiting-download":"Waiting for download","paused":"Automatic generation paused","queued":"Queued","complete":"Ready","failed":"Needs retry"} as Record<string,string>)[status] || status;
 }
 function StorageSettings() {
   const [directory,setDirectory]=useState("");
   const [internal,setInternal]=useState("");
   const [message,setMessage]=useState("");
   const [saving,setSaving]=useState(false);
+  const [automaticSubtitles, setAutomaticSubtitles] = useState<boolean | null>(null);
+  const [savingSubtitles, setSavingSubtitles] = useState(false);
   useEffect(()=>{
     let alive=true;
-    api("/api/storage").then(s=>{if(alive){setDirectory(s.directory);setInternal(s.internalDirectory);}}).catch(e=>{if(alive)setMessage(e.message);});
+    api("/api/storage").then(s=>{if(alive){setDirectory(s.directory);setInternal(s.internalDirectory);setAutomaticSubtitles(s.automaticSubtitles === true);}}).catch(e=>{if(alive)setMessage(e.message);});
     return ()=>{alive=false;};
   },[]);
   return <>
-    <p>OCR, Whisper, and English correction run automatically after every download, including series and saved-title batches.</p>
+    <label className="check">
+      <input type="checkbox" checked={automaticSubtitles === true}
+        disabled={automaticSubtitles === null || savingSubtitles}
+        onChange={async e => {
+          const enabled = e.target.checked;
+          setSavingSubtitles(true);
+          setMessage("");
+          try {
+            const result = await api("/api/storage", {automaticSubtitles: enabled});
+            setAutomaticSubtitles(result.automaticSubtitles);
+            setMessage(enabled ? "New downloads will get generated English subtitles." : "Automatic subtitles are off.");
+          } catch (error) {
+            setMessage(error instanceof Error ? error.message : String(error));
+          } finally {
+            setSavingSubtitles(false);
+          }
+        }}
+      />
+      Automatically create English subtitles for new downloads
+    </label>
+    <p className="muted">Leave this off if the video already has subtitles you can use. Generate English subtitles for any episode from Downloads.</p>
     <label>Media folder on the Windows PC
       <input value={directory} onChange={e=>setDirectory(e.target.value)} placeholder="E:\Media\HGhubX" spellCheck={false} />
     </label>
@@ -506,7 +528,7 @@ function App() {
         await api("/api/downloads", {
           id: detail.id,
           ep,
-          title: cache.get(detail.title) || detail.title,
+          title: detail.title,
           quality: "auto",
         });
       setNotice(`${episodes.length} episode(s) added to the download queue`);
@@ -1050,8 +1072,7 @@ function App() {
               <h1>Downloads</h1>
               <button onClick={openQueue}>View download queue</button>
               <p className="muted">
-                Files are stored in your configured media folder. English subtitles are generated automatically. Downloads automatically
-                choose the best available source. HEVC playback depends on your device.
+                Files are stored in your configured media folder. Use Create English subtitles on an episode when you need them.
               </p>
               {!downloaded.length && <p>No completed downloads yet.</p>}
               {downloaded.map((j) => (

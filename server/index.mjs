@@ -82,8 +82,9 @@ const library = new Library(path.join(dir, "downloads"), {
   ffprobe: process.env.HGHUB_FFPROBE || "ffprobe",
   fetchResource: resource,
   fetchToFile: saveMP4,
+  automaticSubtitles: () => mediaFolder.automaticSubtitles,
 });
-const mediaFolder = new MediaFolder(dir,library);
+const mediaFolder = new MediaFolder(dir, library, process.env, translator);
 const subtitles = new Subtitles(library, translator);
 process.once("exit", () => subtitles.process?.kill());
 const batches = new Batches(dir, library, sourceCatalog);
@@ -247,9 +248,11 @@ async function handler(req, res) {
       if(u.pathname === "/api/storage") {
         if(req.method === "GET")return json(res,200,mediaFolder.settings());
         if(req.method === "POST") {
-          if(mediaFolder.active)throw Error("Wait for the current file to finish moving before changing the media folder.");
-          const a=await body(req);
-          return json(res,200,mediaFolder.configure(a.directory));
+          const a = await body(req);
+          if (a.directory !== undefined && mediaFolder.active) throw Error("Wait for the current file to finish moving before changing the media folder.");
+          const settings = mediaFolder.configure(a.directory, a.automaticSubtitles);
+          subtitles.syncAutomatic();
+          return json(res, 200, settings);
         }
         return json(res,405,{error:"Method not allowed"});
       }
@@ -355,17 +358,17 @@ async function handler(req, res) {
       if(subtitleRequest && req.method === "POST") {
         const job=library.jobs.find(j=>j.key===subtitleRequest[1]);
         if(!job)throw Error("Download not found");
-        if(!fs.existsSync(subtitles.python))throw Error("Whisper is not installed.");
-        if(!translator.status().configured)throw Error("Configure translation before generating English subtitles.");
-        if(job.status === "complete")subtitles.request(job);
-        else {job.subtitles={status:"waiting-download"};library.save();}
+        subtitles.request(job);
         return json(res,200,{ok:true});
       }
       const subtitle = /^\/api\/subtitles\/([a-f0-9-]+)$/.exec(u.pathname);
       if (subtitle) {
         const job=library.jobs.find(j=>j.key===subtitle[1]);
         if(!job)throw Error("Download not found");
-        if(req.method==="POST") {const a=await body(req);return json(res,200,subtitles.request(job,a.regenerate === true));}
+        if(req.method==="POST") {
+          if (job.status !== "complete") throw Error("Finish downloading this episode before generating subtitles.");
+          const a=await body(req);return json(res,200,subtitles.request(job,a.regenerate === true));
+        }
         if(req.method==="GET" && job.subtitles?.status==="complete")return serveFile(req,res,path.join(library.dir,job.key,"english.vtt"),"text/vtt; charset=utf-8");
         return json(res,404,{error:"Subtitles are not ready"});
       }

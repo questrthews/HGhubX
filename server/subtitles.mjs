@@ -35,26 +35,41 @@ export class Subtitles {
     this.env = env;
     this.active = null;
     this.python = env.HGHUB_WHISPER_PYTHON || path.join(root,"runtime.local","whisper", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
-    for (const j of library.jobs) {
-      if (j.status === "complete" && (!j.subtitles || (j.subtitles.status === "complete" && (j.subtitles.version ?? 0) < 5) || (j.subtitles.status === "failed" && j.subtitles.pipelineVersion !== subtitleVersion))) j.subtitles = {status:"queued",done:0,pipelineVersion:subtitleVersion};
-      if (j.status === "complete" && j.subtitles?.status === "failed" &&
-          j.subtitles.retryRevision !== 1 && /^(?:Subtitle translation still contains untranslated characters|A script cue was not translated into English)/.test(j.subtitles.error || "")) {
-        j.subtitles.status = "queued";
-        delete j.subtitles.error;
-      }
-      if (running.includes(j.subtitles?.status)) j.subtitles.status = "queued";
+    for (const job of library.jobs) {
+      if (running.includes(job.subtitles?.status)) job.subtitles.status = "queued";
     }
+    this.syncAutomatic();
+  }
+  syncAutomatic() {
+    const enabled = this.library.automaticSubtitles?.() === true;
+    let changed = false;
+    for (const job of this.library.jobs) {
+      const subtitles = job.subtitles;
+      if (!subtitles || subtitles.manual || job.key === this.active) continue;
+      if (enabled && subtitles.status === "paused" && !["failed", "cancelled"].includes(job.status)) {
+        subtitles.status = job.status === "complete" ? "queued" : "waiting-download";
+        changed = true;
+      } else if (!enabled && ["queued", "waiting-download"].includes(subtitles.status)) {
+        subtitles.status = "paused";
+        changed = true;
+      }
+    }
+    if (changed) this.library.save();
   }
   request(job, regenerate = false) {
-    if (job.status !== "complete") throw Error("Finish downloading this episode before generating subtitles.");
+    if (["failed", "cancelled"].includes(job.status)) throw Error("Retry the episode download first.");
     if (!fs.existsSync(this.python)) throw Error("Whisper and OCR are not installed. See the English web setup guide.");
     if (!this.translator.status().configured) throw Error("Configure translation before generating English subtitles.");
-    if (!running.includes(job.subtitles?.status) && (regenerate || job.subtitles?.status !== "complete")) {
-      job.subtitles = {status:"queued",done:0};
-      this.library.save();
+    if (job.subtitles?.status === "complete" && !regenerate) return job;
+    if (job.key === this.active || running.includes(job.subtitles?.status)) {
+      job.subtitles.manual = true;
+    } else {
+      job.subtitles = {status:job.status === "complete" ? "queued" : "waiting-download", done:0, manual:true};
     }
+    this.library.save();
     return job;
   }
+
   run(script, args) {
     return new Promise((resolve, reject) => {
       const child = spawn(this.python,[path.join(root,"scripts",script),...args],{windowsHide:true,stdio:"ignore"});
@@ -70,6 +85,7 @@ export class Subtitles {
     });
   }
   async tick() {
+    this.syncAutomatic();
     if (this.active) return;
     for(const j of this.library.jobs) {
       if(j.status === "complete" && j.subtitles?.status === "waiting-download") j.subtitles.status = "queued";

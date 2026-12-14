@@ -15,6 +15,7 @@ export class Library {
       ffprobe = "ffprobe",
       fetchResource = request,
       fetchToFile,
+      automaticSubtitles = () => false,
     } = {},
   ) {
     this.dir = dir;
@@ -26,6 +27,7 @@ export class Library {
     this.ffprobe = ffprobe;
     this.fetchResource = fetchResource;
     this.fetchToFile = fetchToFile;
+    this.automaticSubtitles = automaticSubtitles;
     this.jobs = [];
     this.active = null;
     try {
@@ -101,7 +103,7 @@ export class Library {
       bytes: 0,
       progress: 0,
       created: Date.now(),
-      subtitles: {status:"waiting-download"},
+      ...(this.automaticSubtitles() && {subtitles:{status:"waiting-download"}}),
     };
     this.jobs.push(j);
     this.save();
