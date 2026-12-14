@@ -1,65 +1,184 @@
-"""Extract burned-in subtitle evidence locally without writing video frames."""
+"""Extract burned-in captions and remove recurring overlays before joining OCR rows."""
+
 import argparse
+from collections import defaultdict
 import difflib
 import json
 import os
-import av
-import cv2
-from rapidocr import RapidOCR
+import re
+import unicodedata
 
-p = argparse.ArgumentParser()
-p.add_argument("input")
-p.add_argument("output")
-a = p.parse_args()
-engine = RapidOCR()
-result = {"version": 1, "sampleInterval": 0.5, "region": "lower 45 percent", "segments": []}
-active = None
-next_sample = 0.0
-samples = 0
-with av.open(a.input) as container:
-    if not container.streams.video:
-        raise RuntimeError("No video track")
-    for frame in container.decode(video=0):
-        t = frame.time
-        if t is None or t < next_sample:
+SAMPLE_INTERVAL = 0.5
+OCR_VERSION = 2
+
+
+def text_key(text):
+    return "".join(c for c in unicodedata.normalize("NFKC", text).casefold() if c.isalnum())
+
+
+def find_overlays(frames):
+    """Track recognizable text across time, regardless of where it appears."""
+    tracks = defaultdict(dict)
+    for index, (_, rows) in enumerate(frames):
+        for y, x, text, score in rows:
+            key = text_key(text)
+            if (len(key) >= 3 or (len(key) >= 2 and not key.isascii())) and score >= 0.65:
+                tracks[key][index] = (x, y, text)
+
+    overlays = {}
+    total = len(frames)
+    for key, hits in tracks.items():
+        if len(hits) * SAMPLE_INTERVAL < 5 or len(hits) / total < 0.25:
             continue
-        next_sample = t + 0.5
-        samples += 1
-        if samples > 100000:
-            raise RuntimeError("OCR sample limit exceeded")
-        img = frame.to_ndarray(format="bgr24")
-        height, width = img.shape[:2]
-        img = img[int(height * 0.55):, :]
-        if width > 1280:
-            img = cv2.resize(img, (1280, max(1, round(img.shape[0] * 1280 / width))))
-        found = engine(img)
-        rows = []
-        if found.txts is not None:
-            for box, text, score in zip(found.boxes, found.txts, found.scores):
-                if float(score) < 0.55 or not text.strip():
-                    continue
-                # Ignore marginal logos; subtitles normally span the center.
-                center = float(box[:, 0].mean()) / img.shape[1]
-                if not 0.15 <= center <= 0.85:
-                    continue
-                rows.append((float(box[:, 1].mean()), float(box[:, 0].mean()), text.strip(), float(score)))
-        rows.sort(key=lambda row: (round(row[0] / 15), row[1]))
+        if len({min(3, index * 4 // total) for index in hits}) < 3:
+            continue
+        xs, ys, spellings = zip(*hits.values())
+        moves = max(xs) - min(xs) >= 0.12 or max(ys) - min(ys) >= 0.12
+        persistent = len(hits) * SAMPLE_INTERVAL >= 8 and len(hits) / total >= 0.6
+        if moves or (persistent and len(key) >= 3):
+            overlays[key] = set(spellings)
+    # Some OCR boxes fuse a watermark with the changing caption. Learn repeated
+    # edge fragments only if they move and occur alongside several distinct lines.
+    fragments = defaultdict(dict)
+    for index, (_, rows) in enumerate(frames):
+        for y, x, text, score in rows:
+            if score < 0.7:
+                continue
+            parts = re.split(r"[\s|•｜]+", text)
+            if len(parts) > 1:
+                candidates = [(parts[0], " ".join(parts[1:])), (parts[-1], " ".join(parts[:-1]))]
+            else:
+                candidates = []
+            # OCR often puts no space between Han text in a merged box.
+            if re.fullmatch(r"[\u3400-\u9fff]{8,36}", text):
+                for length in range(4, min(8, len(text) - 3) + 1):
+                    candidates.extend([(text[:length], text[length:]), (text[-length:], text[:-length])])
+            for mark, rest in candidates:
+                key = text_key(mark)
+                if len(key) >= 4 and len(text_key(rest)) >= 3:
+                    fragments[key][index] = (x, y, mark, rest)
+    for key, hits in fragments.items():
+        if len(hits) * SAMPLE_INTERVAL < 6 or len(hits) / total < 0.35:
+            continue
+        if len({min(3, index * 4 // total) for index in hits}) < 3:
+            continue
+        xs, ys, spellings, tails = zip(*hits.values())
+        if (max(xs) - min(xs) >= 0.2 or max(ys) - min(ys) >= 0.2) and len(set(tails)) >= 5:
+            overlays.setdefault(key, set()).update(spellings)
+    return overlays
+
+
+def clean_rows(rows, overlays, patterns):
+    cleaned = []
+    for y, x, text, score in rows:
+        key = text_key(text)
+        if key in overlays:
+            continue
+        # OCR can misread a character as the same logo crosses a busy background.
+        if any(
+            len(mark) >= 5 and abs(len(mark) - len(key)) <= 1
+            and difflib.SequenceMatcher(None, mark, key).ratio() >= 0.88
+            for mark in overlays
+        ):
+            continue
+        # When a logo touches dialogue, the OCR detector can return a single box.
+        for pattern in patterns:
+            text = pattern.sub("", text).strip(" \t|•·｜")
+        if text.strip():
+            cleaned.append((y, x, text, score))
+    return cleaned
+
+
+def assemble_captions(frames):
+    overlays = find_overlays(frames)
+    marks = sorted(overlays, key=lambda key: (-len(key), key))
+    spellings = {spelling for key in marks
+                 if len(key) >= 3 and not any(len(longer) > len(key) and key in longer for longer in marks)
+                 for spelling in overlays[key]}
+    patterns = [
+        re.compile(
+            r"^(?:" + re.escape(spelling) + r")" + (r"(?![a-z0-9])" if spelling[-1].isascii() else "")
+            + r"|"+ (r"(?<![a-z0-9])" if spelling[0].isascii() else "")
+            + r"(?:" + re.escape(spelling) + r")$",
+            re.IGNORECASE,
+        )
+        for spelling in sorted(spellings, key=lambda text: (-len(text), text))
+    ]
+
+    segments = []
+    active = None
+    for t, rows in frames:
+        rows = clean_rows(rows, overlays, patterns)
+        rows.sort(key=lambda row: (round(row[0] * 25), row[1]))
         text = " ".join(row[2] for row in rows)[:1500]
-        score = sum(row[3] for row in rows) / len(rows) if rows else 0.0
         if not text:
             active = None
             continue
-        if active and difflib.SequenceMatcher(None, active["text"], text).ratio() >= 0.88:
-            active["end"] = t + 0.5
+        score = sum(row[3] for row in rows) / len(rows)
+        if (active and t <= active["end"] + 0.15
+                and difflib.SequenceMatcher(None, active["text"], text).ratio() >= 0.88):
+            active["end"] = t + SAMPLE_INTERVAL
             if score > active["confidence"]:
                 active["text"], active["confidence"] = text, score
         else:
             if active:
                 active["end"] = min(active["end"], t)
-            active = {"start": t, "end": t + 0.5, "text": text, "confidence": score}
-            result["segments"].append(active)
-            if len(result["segments"]) > 20000:
+            active = {"start": t, "end": t + SAMPLE_INTERVAL, "text": text, "confidence": score}
+            segments.append(active)
+            if len(segments) > 20000:
                 raise RuntimeError("OCR subtitle limit exceeded")
-with open(a.output + ".tmp", "w", encoding="utf-8") as f:
-    json.dump(result, f, ensure_ascii=False)
-os.replace(a.output + ".tmp", a.output)
+    return {"version": OCR_VERSION, "sampleInterval": SAMPLE_INTERVAL, "region": "lower 45 percent",
+            "overlaysFiltered": len(overlays), "segments": segments}
+
+
+def sample_rows(source):
+    import av
+    import cv2
+    from rapidocr import RapidOCR
+
+    engine = RapidOCR()
+    frames = []
+    next_sample = 0.0
+    with av.open(source) as container:
+        if not container.streams.video:
+            raise RuntimeError("No video track")
+        for frame in container.decode(video=0):
+            t = frame.time
+            if t is None or t < next_sample:
+                continue
+            next_sample = t + SAMPLE_INTERVAL
+            if len(frames) >= 100000:
+                raise RuntimeError("OCR sample limit exceeded")
+            img = frame.to_ndarray(format="bgr24")
+            height, width = img.shape[:2]
+            img = img[int(height * 0.55):, :]
+            if width > 1280:
+                img = cv2.resize(img, (1280, max(1, round(img.shape[0] * 1280 / width))))
+            found = engine(img)
+            rows = []
+            if found.txts is not None:
+                for box, text, score in zip(found.boxes, found.txts, found.scores):
+                    text, score = text.strip()[:300], float(score)
+                    if score < 0.55 or not text:
+                        continue
+                    x = float(box[:, 0].mean()) / img.shape[1]
+                    if 0.15 <= x <= 0.85:
+                        y = float(box[:, 1].mean()) / img.shape[0]
+                        rows.append((y, x, text, score))
+            frames.append((t, sorted(rows, key=lambda row: row[3], reverse=True)[:24]))
+    return frames
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("input")
+    parser.add_argument("output")
+    args = parser.parse_args()
+    result = assemble_captions(sample_rows(args.input))
+    with open(args.output + ".tmp", "w", encoding="utf-8") as output:
+        json.dump(result, output, ensure_ascii=False)
+    os.replace(args.output + ".tmp", args.output)
+
+
+if __name__ == "__main__":
+    main()
