@@ -33,6 +33,52 @@ function shuffle<T>(items: T[]) {
   return out;
 }
 
+type TikLockStatus = { archive: string; copyAcrossDrives: boolean; running: boolean; last: null | { error?: string; at: number; series?: number; episodes?: number; skipped?: number; problems?: string[] } };
+
+async function tiklockCall(body?: object): Promise<TikLockStatus> {
+  const response = await fetch("/api/tiklock", body
+    ? { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
+    : { credentials: "same-origin" });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw Error(data.error || "TikLock request failed.");
+  return data;
+}
+
+// Publishes the library into a TikLock archive (as the "hghubx" extension) so TikLock's
+// own viewer and LAN portal show these shows too. Runs again by itself after new downloads.
+function TikLockPanel({ onError }: { onError: (e: unknown) => void }) {
+  const [status, setStatus] = useState<TikLockStatus | null>(null);
+  const [archive, setArchive] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    tiklockCall().then((s) => { setStatus(s); setArchive(s.archive); setOpen(!s.archive); }).catch(() => {});
+  }, []);
+  async function act(body: object) {
+    setBusy(true);
+    try { const s = await tiklockCall(body); setStatus(s); setArchive(s.archive); }
+    catch (e) { onError(e); tiklockCall().then(setStatus).catch(() => {}); }
+    finally { setBusy(false); }
+  }
+  if (!status) return null;
+  const last = status.last;
+  return (
+    <details className="tiklock-panel" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>Show these in TikLock</summary>
+      <p className="muted">HGhubX adds your downloads to your TikLock archive as an extension, one group per show. Files are linked, not copied, so they use no extra space. It updates by itself after new downloads.</p>
+      <div className="toolbar">
+        <input value={archive} onChange={(e) => setArchive(e.target.value)} placeholder="TikLock archive folder, for example E:\Tiktok\Tiktok" aria-label="TikLock archive folder" />
+        <button disabled={busy || archive === status.archive} onClick={() => act({ archive })}>Save</button>
+        <button disabled={busy || !status.archive} onClick={() => act({ action: "export" })}>{busy ? "Working…" : "Update TikLock now"}</button>
+      </div>
+      <label><input type="checkbox" checked={status.copyAcrossDrives} onChange={(e) => act({ copyAcrossDrives: e.target.checked })} /> Copy files when TikLock is on a different drive (uses extra space)</label>
+      {last?.error && <p role="alert">Last update failed: {last.error}</p>}
+      {last && !last.error && <p className="muted">Last update {new Date(last.at).toLocaleString()}: {last.series} shows, {last.episodes} episodes{last.skipped ? `, ${last.skipped} skipped` : ""}.</p>}
+      {last?.problems?.map((p) => <p key={p} role="alert">{p}</p>)}
+    </details>
+  );
+}
+
 export default function Library({ Title, onError }: { Title: ComponentType<TitleProps>; onError: (e: unknown) => void }) {
   const [series, setSeries] = useState<Series[] | null>(null);
   const [query, setQuery] = useState("");
@@ -107,6 +153,7 @@ export default function Library({ Title, onError }: { Title: ComponentType<Title
           );
         })}
       </div>
+      <TikLockPanel onError={onError} />
     </>
   );
 }

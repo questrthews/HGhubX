@@ -1,3 +1,4 @@
+import { TikLockExport } from "./tiklock-export.mjs";
 import { CategoryLabels } from "./category-labels.mjs";
 import http from "node:http";
 import https from "node:https";
@@ -91,6 +92,7 @@ const library = new Library(path.join(dir, "downloads"), {
 });
 const mediaFolder = new MediaFolder(dir, library, process.env, translator);
 const subtitles = new Subtitles(library, translator);
+const tiklock = new TikLockExport(dir, library, translator);
 process.once("exit", () => subtitles.process?.kill());
 const batches = new Batches(dir, library, sourceCatalog);
 const catalogTags = new CatalogTags(dir, sourceCatalog);
@@ -100,6 +102,7 @@ setInterval(() => {
   void library.pump(playback).catch(() => {});
   void mediaFolder.tick(subtitles.active).catch(() => {});
   void subtitles.tick().catch(() => {});
+  void tiklock.tick();
 }, 2000).unref();
 const mediaKey = () => {
   for (const [key, expiry] of mediaTokens)
@@ -252,6 +255,15 @@ async function handler(req, res) {
           user: upstreamUser,
           sources: await categoryLabels.decorateSources(await syncScope().catch(e => ({ sources: [], activeSourceId: null, unavailable: e.message }))),
         });
+      if (u.pathname === "/api/tiklock") {
+        if (req.method === "GET") return json(res, 200, tiklock.status());
+        if (req.method === "POST") {
+          const a = await body(req);
+          if (a.action === "export") { await tiklock.run(); return json(res, 200, tiklock.status()); }
+          return json(res, 200, tiklock.configure(a));
+        }
+        return json(res, 405, { error: "Method not allowed" });
+      }
       if(u.pathname === "/api/storage") {
         if(req.method === "GET")return json(res,200,mediaFolder.settings());
         if(req.method === "POST") {
