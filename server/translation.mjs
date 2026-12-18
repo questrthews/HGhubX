@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { scriptGroups } from "./script-layout.mjs";
+import { glossaryTranslate } from "./glossary.mjs";
 
 export function cleanTranslation(value) {
   if (typeof value !== "string") return "";
@@ -214,6 +215,10 @@ export class Translator {
       (!force && !/[\u3400-\u9fff]/.test(text) && language === "English")
     )
       return Promise.resolve(text);
+    if (mode === "translation" && language === "English") {
+      const known = glossaryTranslate(text);
+      if (known) return Promise.resolve(known);
+    }
     const s = this.status();
     if (!s.configured)
       return Promise.reject(

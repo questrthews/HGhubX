@@ -9,6 +9,7 @@ import { createRoot } from "react-dom/client";
 import Player from "./Player";
 import Sources from "./Sources";
 import { englishSourceName } from "../src/shared/model/sourceProfiles";
+import { glossaryTranslate } from "./glossary";
 import { PlaybackSources, sourceFor } from "./playback";
 import "./style.css";
 type Video = {
@@ -230,21 +231,21 @@ function BatchStatus() {
   </>;
 }
 
-function Text({
-  text = "",
-  as = "span",
-}: {
-  text?: string;
-  as?: "span" | "p" | "h2";
-}) {
+// Translates one catalog string: built-in glossary first (instant, no provider
+// needed), then the configured provider. Returns the original while pending.
+function useTranslatedText(text: string) {
   const config = useContext(Translation);
-  const [value, setValue] = useState(cache.get(text) || text);
+  const known = config.enabled ? glossaryTranslate(text) : null;
+  const [value, setValue] = useState(known || cache.get(text) || text);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let alive = true;
     setFailed(false);
-    setValue(text);
-    if (config.enabled && config.configured && /[\u3400-\u9fff]/.test(text))
+    if (!config.enabled) { setValue(text); return; }
+    const local = glossaryTranslate(text);
+    if (local) { setValue(local); return; }
+    setValue(cache.get(text) || text);
+    if (config.configured && /[\u3400-\u9fff]/.test(text))
       translated(text)
         .then((v) => {
           if (alive) setValue(v);
@@ -256,6 +257,21 @@ function Text({
       alive = false;
     };
   }, [text, config.enabled, config.configured]);
+  return { value, failed };
+}
+function TranslatedOption({ value, text }: { value: string; text: string }) {
+  const { value: label } = useTranslatedText(text);
+  return <option value={value} title={text}>{label}</option>;
+}
+function Text({
+  text = "",
+  as = "span",
+}: {
+  text?: string;
+  as?: "span" | "p" | "h2";
+}) {
+  const config = useContext(Translation);
+  const { value, failed } = useTranslatedText(text);
   const Tag = as;
   return (
     <Tag title={text}>
@@ -1043,7 +1059,7 @@ function App() {
                       }}
                     >
                       <option value="">All categories</option>
-                      {(status.categories?.length ? status.categories : status.sources?.sources?.find((s: any) => s.active)?.catalog?.channels || []).map((c: any) => <option key={c.id} value={c.id}>{c.label || c.name}</option>)}
+                      {(status.categories?.length ? status.categories : status.sources?.sources?.find((s: any) => s.active)?.catalog?.channels || []).map((c: any) => <TranslatedOption key={c.id} value={c.id} text={String(c.label || c.name || "")} />)}
                     </select>
                   </div>
                   {(scope === "tag" || scope === "indexedTag") && (
@@ -1116,7 +1132,7 @@ function App() {
                             <Text as="h2" text={v.title} />
                             <p className="muted">
                               {v.episode_count || v.total_episodes || 1}{" "}
-                              episodes · {v.author?.name || "HGhubX"}
+                              episodes · <Text text={v.author?.name || "HGhubX"} />
                             </p>
                             <p>
                               {v.tags?.slice(0, 3).map((t) => (
