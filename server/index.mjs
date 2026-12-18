@@ -17,7 +17,8 @@ import { Subtitles } from "./subtitles.mjs";
 import { Batches } from "./batches.mjs";
 import { CatalogTags } from "./catalog-tags.mjs";
 import { SourceProfiles } from "./source-profiles.mjs";
-import { MaccmsCategories } from "./maccms-categories.mjs";
+import { MaccmsCategories, isMaccms, listUrl } from "./maccms-categories.mjs";
+import { addSources } from "./source-add.mjs";
 import { WebSourceGroups } from "./web-source-groups.mjs";
 import { seriesList, thumbnail } from "./library-view.mjs";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -82,7 +83,16 @@ try {
 const translator = new Translator(dir);
 const categoryLabels = new CategoryLabels(dir, translator);
 const maccmsCategories = new MaccmsCategories(dir);
-const profiles = new SourceProfiles(dir, translator, id => sourceCatalog({ action: "sourceOverview", id }));
+// MacCMS sources also get a direct look at the site's API, so a failed check can say why.
+const probeSource = async source => {
+  if (!isMaccms(source)) return null;
+  const api = maccmsCategories.apiFor(source);
+  if (!api) return null;
+  const r = await request(listUrl(api), { headers: { Accept: "application/json" }, max: 4 * 1024 * 1024, timeoutMs: 10000 });
+  const data = JSON.parse(r.bytes.toString("utf8").replace(/^\uFEFF/, ""));
+  return { ok: Array.isArray(data?.class) && data.class.length > 0 || Number(data?.total) > 0 };
+};
+const profiles = new SourceProfiles(dir, translator, id => sourceCatalog({ action: "sourceOverview", id }), probeSource);
 const library = new Library(path.join(dir, "downloads"), {
   quotaGB: Number(process.env.HGHUB_QUOTA_GB || 0),
   minFreeGB: Number(process.env.HGHUB_MIN_FREE_GB || 2),
@@ -291,6 +301,7 @@ async function handler(req, res) {
       }
       if (u.pathname === "/api/source-profiles" && req.method === "POST") {
         const a = await body(req);
+        if (a.action === "recheck") return json(res, 200, profiles.recheck(await sourceCatalog({ action: "sources" }), a.id));
         return json(res, 200, profiles.customize(a.id, { name: a.name, description: a.description }));
       }
       if (u.pathname === "/api/sources") {
@@ -301,7 +312,14 @@ async function handler(req, res) {
         }
         if (req.method === "POST") {
           const a = await body(req, 8 * 1024 * 1024);
-          if (!["sourceImport", "sourceActivate"].includes(a.action)) throw Error("Unsupported source action");
+          if (!["sourceImport", "sourceActivate", "sourceAdd"].includes(a.action)) throw Error("Unsupported source action");
+          if (a.action === "sourceAdd") {
+            // Adding a new source does not change the active one, so downloads can keep running.
+            const installed = (await sourceCatalog({ action: "sources" })).sources || [];
+            const result = await addSources(a.input, { installed, importPackage: input => sourceCatalog({ action: "sourceImport", input }) });
+            if (result.results.some(r => r.status === "added")) profiles.inspectMissing(await sourceCatalog({ action: "sources" }));
+            return json(res, 200, result);
+          }
           if (library.active || library.jobs.some(j=>j.status === "queued") || batches.items.some(b=>b.status === "queued")) throw Error("Finish or cancel queued downloads and stop the batch before changing sources");
           return json(res, 200, await sourceCatalog(a));
         }

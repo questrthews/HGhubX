@@ -15,8 +15,13 @@ const classes = [
 test("keeps every leaf category, drama and AI first, junk and parents out", () => {
   const out = leafChannels(classes);
   assert.equal(out.length, 32);
-  assert.deepEqual(out.slice(0, 2).map(c => c.label), ["短剧", "AI漫剧"]);
+  assert.deepEqual(out.slice(0, 2).map(c => c.label), ["AI漫剧", "短剧"]);
   assert.ok(!out.some(c => c.id === "1" || c.id === "2" || c.label === "子类12"));
+});
+
+test("face-swap categories are not treated as AI dramas", () => {
+  const out = leafChannels([{ type_id: 1, type_name: "AI换脸" }, { type_id: 2, type_name: "国产" }, { type_id: 3, type_name: "AI短剧" }, { type_id: 4, type_name: "爽文短剧" }]);
+  assert.deepEqual(out.map(c => c.label), ["AI短剧", "爽文短剧", "AI换脸", "国产"]);
 });
 
 test("flat sites keep all entries", () => {

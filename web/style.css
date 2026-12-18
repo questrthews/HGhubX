@@ -452,3 +452,15 @@ nav.subnav .active { background: #1d3a3a; border-color: #2f6b68; }
 .source-picker .organizer-bulk input[type="checkbox"], .organizer-list input[type="checkbox"] { flex: none; min-width: 0; width: auto; }
 .organizer-bulk { flex-wrap: wrap; }
 .organizer .source-editor p { margin: 0 0 4px; }
+.organizer-actions { margin-bottom: 8px; }
+.organizer-groups button.broken span { color: #fca5a5; }
+.health-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: middle; background: #64748b; }
+.health-dot.ok { background: #34d399; } .health-dot.warn { background: #fbbf24; } .health-dot.bad { background: #f87171; }
+.source-health { margin: 0; font-size: 13px; } .source-health.bad strong { color: #fca5a5; } .source-health.warn strong { color: #fcd34d; } .source-health.ok strong { color: #6ee7b7; }
+.source-health button.small { padding: 4px 9px; margin-left: 4px; }
+.add-sources { display: grid; gap: 6px; margin: 0 0 12px; padding: 10px; border: 1px solid #2a3449; border-radius: 10px; }
+.add-sources label { display: grid; gap: 4px; }
+.add-sources textarea { font: inherit; resize: vertical; }
+.add-sources p { margin: 0; font-size: 13px; }
+.add-results { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 14px; }
+.add-results li.added strong { color: #6ee7b7; } .add-results li.failed strong { color: #fca5a5; } .add-results li.skipped strong { color: #cbd5e1; }

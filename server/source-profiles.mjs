@@ -22,10 +22,48 @@ function summary(categories) {
   const text = types.join(", ");
   return text[0].toUpperCase() + text.slice(1) + (styles.length ? `. Listed genres include ${styles.join(", ")}.` : ".");
 }
+// Plain-English reasons for the errors a source check runs into.
+export function explain(message) {
+  const m = String(message || "");
+  if (!m) return "";
+  if (/reserved network target|ENOTFOUND|EAI_AGAIN/i.test(m))
+    return /reserved/i.test(m)
+      ? "Your network's DNS sends this site to a blocked or private address (usually an ISP or DNS filter)."
+      : "The site's name could not be found. The site may be gone or blocked by your DNS.";
+  if (/HTTP 5\d\d/.test(m)) return "The site's server is returning errors.";
+  if (/HTTP 40[34]/.test(m)) return "The site refused the request or the API address moved.";
+  if (/HTTP 4\d\d/.test(m)) return "The site rejected the request.";
+  if (/did not respond in time|ETIMEDOUT|timeout/i.test(m)) return "The site did not respond in time.";
+  if (/reset the connection|ECONNRESET|ECONNREFUSED/i.test(m)) return "The site dropped the connection.";
+  if (/certificate|SSL|TLS/i.test(m)) return "The site's HTTPS certificate is not valid.";
+  if (/JSON|Unexpected token/i.test(m)) return "The site answered with something other than a catalog (often a block or parking page).";
+  if (/Only public HTTPS/i.test(m)) return "The site's API is not HTTPS.";
+  return m.slice(0, 200);
+}
+// Failing sources are checked again sooner, backing off from 30 minutes to a day.
+export function retryAfter(record) {
+  if (record.checkStatus === "checked" || !record.failCount) return 86400000;
+  return Math.min(86400000, 1800000 * 2 ** Math.min(6, record.failCount - 1));
+}
+function health(record, probe) {
+  const now = Date.now();
+  if (record.checkStatus === "checked") {
+    record.lastOkAt = now; record.failCount = 0; record.checkError = "";
+    return;
+  }
+  // The site's API answers but the host's first page came back empty.
+  if (probe?.ok) {
+    record.checkStatus = "limited";
+    record.checkError = "The site answers, but its first page came back empty. Search or categories may still work.";
+  } else {
+    record.checkError = explain(probe?.error) || "Nothing came back from the source's first page.";
+  }
+  record.failCount = (record.failCount || 0) + 1;
+}
 export class SourceProfiles {
-  constructor(dir, translator, inspect) {
+  constructor(dir, translator, inspect, probe = async () => null) {
     this.file = path.join(dir, "source-profiles.json");
-    this.translator = translator; this.inspectSource = inspect;
+    this.translator = translator; this.inspectSource = inspect; this.probeSource = probe;
     this.names = new Map(); this.checking = new Set(); this.queue = [];
     this.tail = Promise.resolve(); this.running = false;
     try { this.records = JSON.parse(fs.readFileSync(this.file, "utf8")); } catch { this.records = {}; }
@@ -79,7 +117,7 @@ export class SourceProfiles {
   inspectMissing(snapshot) {
     for (const source of snapshot.sources) {
       const record = this.record(source);
-      if (source.id === "com.hghubx.demo-offline" || this.checking.has(source.id) || Date.now() - (record.checkedAt || 0) < 86400000) continue;
+      if (source.id === "com.hghubx.demo-offline" || this.checking.has(source.id) || Date.now() - (record.checkedAt || 0) < retryAfter(record)) continue;
       this.checking.add(source.id); this.queue.push(source);
     }
     void this.pump();
@@ -90,8 +128,15 @@ export class SourceProfiles {
     try {
       while (this.queue.length) {
         const source = this.queue.shift(), record = this.record(source);
+        let probe = null;
         try {
-          const info = await this.inspectSource(source.id);
+          // The host's own check only says "nothing came back". A direct look at the site's
+          // API (MacCMS sources) tells a dead site apart from a DNS block or a server error.
+          const [info, probed] = await Promise.all([
+            this.inspectSource(source.id).catch(() => ({ ok: false })),
+            Promise.resolve().then(() => this.probeSource(source)).catch(e => ({ ok: false, error: e?.message || String(e) })),
+          ]);
+          probe = probed;
           if (this.records[source.id] !== record) continue;
           const categories = [...(source.catalog?.channels || []).map(c => c.label || c.name || ""), ...(info.categories || [])];
           record.summary = summary(categories);
@@ -109,10 +154,22 @@ export class SourceProfiles {
           record.checkStatus = "unavailable";
           record.categoryBasis = "installed categories; live catalog unavailable";
         } finally {
+          health(record, probe);
           record.checkedAt = Date.now(); this.checking.delete(source.id); this.save();
         }
       }
     } finally { this.running = false; }
+  }
+  // Check now instead of waiting for the next scheduled check.
+  recheck(snapshot, id) {
+    const sources = snapshot.sources.filter(s => !id || s.id === id);
+    if (id && !sources.length) throw Error("Choose a source.");
+    for (const source of sources) {
+      if (source.id === "com.hghubx.demo-offline" || this.checking.has(source.id)) continue;
+      this.record(source).checkedAt = 0;
+    }
+    this.inspectMissing(snapshot);
+    return { queued: sources.length };
   }
   async namesReady() { await Promise.all(this.names.values()); this.save(); }
 }

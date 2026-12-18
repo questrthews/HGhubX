@@ -1,3 +1,4 @@
+import AddSources from "./AddSources";
 import React, {
   useEffect,
   useState,
@@ -1467,7 +1468,7 @@ function App() {
               <section>
                 <h2>Sources and extensions</h2>
                 {status.sources?.unavailable && <p role="alert">{status.sources.unavailable}</p>}
-                <p>Import a source package or subscription in the Windows app. Installed sources are shared with this iPad interface. Complete site sign-in and verification in the Windows app.</p>
+                <p>Add sources here or in the Windows app. Installed sources are shared with every device. Complete site sign-in and verification in the Windows app.</p>
                 {(status.sources?.sources || []).map((source: any) => <div key={source.id} className="toolbar">
                   <strong>{englishSourceName(source)}</strong>
                   {source.name !== englishSourceName(source) && <span className="muted">{source.name}</span>}<span>{source.version}</span>
@@ -1475,16 +1476,7 @@ function App() {
                     try { await api("/api/sources", { action: "sourceActivate", id: source.id }); location.reload(); } catch (e) { tell(e); }
                   }}>{source.active ? "Active" : "Use this source"}</button>
                 </div>)}
-                <form onSubmit={async e => {
-                  e.preventDefault();
-                  const form = e.currentTarget;
-                  const input = String(new FormData(form).get("source") || "").trim();
-                  if (!input) return;
-                  try { await api("/api/sources", { action: "sourceImport", input }); form.reset(); setStatus(await api("/api/status")); setNotice("Source installed. Choose Use this source to activate it."); } catch (e) { tell(e); }
-                }}>
-                  <label>Source package, URL, or share code<textarea name="source" required rows={3} /></label>
-                  <button>Import source</button>
-                </form>
+                <AddSources onAdded={async () => { setStatus(await api("/api/status")); setNotice("Added. Choose Use this source to switch to it."); }} onError={tell} />
               </section>
             </>
           )}

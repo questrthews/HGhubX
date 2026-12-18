@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { englishSourceName } from "../src/shared/model/sourceProfiles";
-import SourceOrganizer from "./SourceOrganizer";
+import SourceOrganizer, { health } from "./SourceOrganizer";
 
 type Group = { id: string; name: string };
 type GroupState = { groups: Group[]; assignments: Record<string, string> };
@@ -147,8 +147,7 @@ export default function Sources({ initial, onError, onManage }: {
         <span className="source-host">{host(source)}</span>
         <span>{source.summary || "Content type has not been verified yet."}</span>
         {source.sampleText && <small>Recent sample: {source.sampleText}</small>}
-        <small className="muted">{source.checkStatus === "checked" ? "Catalog checked" : source.checkStatus === "unavailable" ? "Live catalog unavailable; description uses listed categories" : "Catalog sample pending"}
-          {source.checkedAt ? ` · ${new Date(source.checkedAt).toLocaleDateString()}` : ""}</small>
+        <small className={`muted source-health ${health(source).kind}`}><span className={`health-dot ${health(source).kind}`} /><strong>{health(source).label}.</strong> {health(source).kind === "ok" ? "" : health(source).detail}</small>
         <span className="source-action">{busy === source.id ? "Switching…" : source.active ? "✓ Active" : "Browse this source"}</span>
       </button>)}</div>
     </div>}

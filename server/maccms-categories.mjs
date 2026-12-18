@@ -10,7 +10,8 @@ import { request } from "./network.mjs";
 
 const DAY = 86400000;
 const RETRY = 3600000;
-const DRAMA = /短剧|短劇|漫剧|微剧|爽剧|爽文|ai|女频|女恋|男频|总裁|闪婚|言情|脑洞|穿越|重生|逆袭|战神|赘婿|萌宝/i;
+const DRAMA = /短剧|短劇|漫剧|微剧|爽剧|爽文|擦边剧|女频|女恋|男频|总裁|闪婚|言情|脑洞|穿越|重生|逆袭|战神|赘婿|萌宝/;
+const AI_DRAMA = /ai.{0,2}(短剧|漫剧)/i;
 const JUNK = /^子类\d*$|图片|贴图|小说|公告|头条|资讯/;
 
 export function isMaccms(source) {
@@ -32,8 +33,14 @@ export function leafChannels(classes) {
   }
   const leaves = entries.filter(e => !parents.has(e.id));
   const chosen = (leaves.length ? leaves : entries).filter(e => !JUNK.test(e.label));
-  // Short-drama and AI categories first, then the site's own order.
-  return [...chosen.filter(e => DRAMA.test(e.label)), ...chosen.filter(e => !DRAMA.test(e.label))];
+  return orderChannels(chosen);
+}
+
+// AI dramas first, then other short-drama categories, then the site's own order.
+// ("AI换脸" is face-swap porn, not an AI drama, so only AI + 短剧/漫剧 counts.)
+export function orderChannels(list) {
+  const rank = c => AI_DRAMA.test(c.label) ? 0 : DRAMA.test(c.label) ? 1 : 2;
+  return list.map((c, i) => [rank(c), i, c]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(x => x[2]);
 }
 
 export function apiFromCode(code) {
@@ -133,7 +140,7 @@ export class MaccmsCategories {
       const r = isMaccms(source) && this.records[source.id];
       if (!r?.channels?.length) return source;
       const installed = new Map((source.catalog?.channels || []).map(c => [String(c.id), c]));
-      const channels = r.channels.map(c => ({ ...(installed.get(c.id) || { kind: "video" }), id: c.id, label: c.label }));
+      const channels = orderChannels(r.channels).map(c => ({ ...(installed.get(c.id) || { kind: "video" }), id: c.id, label: c.label }));
       return { ...source, catalog: { ...(source.catalog || {}), channels }, categoryCount: channels.length, categoriesFrom: "site" };
     }) };
   }
