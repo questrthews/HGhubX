@@ -1,3 +1,4 @@
+import { CategoryLabels } from "./category-labels.mjs";
 import http from "node:http";
 import https from "node:https";
 import fs from "node:fs";
@@ -77,6 +78,7 @@ try {
   state = { ...state, ...JSON.parse(fs.readFileSync(stateFile, "utf8")) };
 } catch {}
 const translator = new Translator(dir);
+const categoryLabels = new CategoryLabels(dir, translator);
 const profiles = new SourceProfiles(dir, translator, id => sourceCatalog({ action: "sourceOverview", id }));
 const library = new Library(path.join(dir, "downloads"), {
   quotaGB: Number(process.env.HGHUB_QUOTA_GB || 20),
@@ -248,7 +250,7 @@ async function handler(req, res) {
           quotaGB: library.quota / 1024 ** 3,
           used: library.used(),
           user: upstreamUser,
-          sources: await syncScope().catch(e => ({ sources: [], activeSourceId: null, unavailable: e.message })),
+          sources: await categoryLabels.decorateSources(await syncScope().catch(e => ({ sources: [], activeSourceId: null, unavailable: e.message }))),
         });
       if(u.pathname === "/api/storage") {
         if(req.method === "GET")return json(res,200,mediaFolder.settings());
@@ -274,7 +276,7 @@ async function handler(req, res) {
         if (req.method === "GET") {
           const snapshot = await sourceCatalog({ action: "sources" });
           profiles.inspectMissing(snapshot);
-          return json(res, 200, profiles.decorate(snapshot));
+          return json(res, 200, await categoryLabels.decorateSources(profiles.decorate(snapshot)));
         }
         if (req.method === "POST") {
           const a = await body(req, 8 * 1024 * 1024);
@@ -310,7 +312,9 @@ async function handler(req, res) {
           if (typeof input.tag !== "string" || !input.tag.trim()) throw Error("Choose a tag.");
           return json(res, 200, catalogTags.find(scopeId, input.tag.trim(), number(input.page), number(input.size, 20, 100)));
         }
-        return json(res, 200, await catalog(input));
+        const result = await catalog(input);
+        if (input.action === "categories" && Array.isArray(result?.items)) result.items = await categoryLabels.decorate(result.items);
+        return json(res, 200, result);
       }
       if (u.pathname === "/api/translate" && req.method === "POST") {
         const a = await body(req);

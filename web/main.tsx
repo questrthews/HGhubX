@@ -1066,7 +1066,7 @@ function App() {
                       }}
                     >
                       <option value="">All categories</option>
-                      {(status.categories?.length ? status.categories : status.sources?.sources?.find((s: any) => s.active)?.catalog?.channels || []).map((c: any) => <TranslatedOption key={c.id} value={c.id} text={String(c.label || c.name || "")} />)}
+                      {(status.categories?.length ? status.categories : status.sources?.sources?.find((s: any) => s.active)?.catalog?.channels || []).map((c: any) => <TranslatedOption key={c.id} value={c.id} text={String(c.labelEn || c.label || c.name || "")} />)}
                     </select>
                   </div>
                   {(scope === "tag" || scope === "indexedTag") && (

@@ -269,6 +269,9 @@ test("password-free local edition opens, plays and saves through the real offlin
     const page = await browser.newPage({ acceptDownloads: true });
     await page.route("**/api/catalog", (route) => route.fulfill({ json: { items: [], pagination: { pages: 1 } } }));
     await page.goto(base);
+    // A completed download opens the Library first; switch to Browse.
+    await page.getByRole("heading", { name: "Library" }).waitFor();
+    await page.getByRole("button", { name: "Browse", exact: true }).click();
     await page.getByRole("heading", { name: "Discover" }).waitFor();
     assert.equal(await page.getByLabel("Server access password").count(), 0);
     const status = await page.request.get(`${base}/api/status`);
