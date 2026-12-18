@@ -13,7 +13,9 @@ import { Translator } from "./translation.mjs";
 import { MediaFolder } from "./media-folder.mjs";
 import { Subtitles } from "./subtitles.mjs";
 import { Batches } from "./batches.mjs";
+import { CatalogTags } from "./catalog-tags.mjs";
 import { SourceProfiles } from "./source-profiles.mjs";
+import { WebSourceGroups } from "./web-source-groups.mjs";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const dir = path.resolve(
   process.env.HGHUB_DATA || path.join(os.homedir(), "HGhubX-Library"),
@@ -88,6 +90,8 @@ const mediaFolder = new MediaFolder(dir, library, process.env, translator);
 const subtitles = new Subtitles(library, translator);
 process.once("exit", () => subtitles.process?.kill());
 const batches = new Batches(dir, library, sourceCatalog);
+const catalogTags = new CatalogTags(dir, sourceCatalog);
+const webSourceGroups = new WebSourceGroups(dir);
 setInterval(() => {
   void batches.tick().catch(() => {});
   void library.pump(playback).catch(() => {});
@@ -256,6 +260,15 @@ async function handler(req, res) {
         }
         return json(res,405,{error:"Method not allowed"});
       }
+      if (u.pathname === "/api/source-groups") {
+        if (req.method === "GET") return json(res, 200, webSourceGroups.read());
+        if (req.method === "POST") {
+          const a = await body(req);
+          const sources = a.action === "assign" ? (await sourceCatalog({ action: "sources" })).sources : [];
+          return json(res, 200, webSourceGroups.update(a, sources));
+        }
+        return json(res, 405, { error: "Method not allowed" });
+      }
       if (u.pathname === "/api/sources") {
         if (req.method === "GET") {
           const snapshot = await sourceCatalog({ action: "sources" });
@@ -270,17 +283,34 @@ async function handler(req, res) {
         }
         return json(res, 405, { error: "Method not allowed" });
       }
-      if (["/api/state", "/api/catalog", "/api/downloads"].includes(u.pathname)) {
+      // The download list is local and covers every source, so polling it does not need the native bridge.
+      if (u.pathname === "/api/state" || u.pathname === "/api/catalog" || (u.pathname === "/api/downloads" && req.method !== "GET")) {
         let sources;
         try { sources = await syncScope(); } catch (e) {
-          if (u.pathname === "/api/catalog" || (u.pathname === "/api/downloads" && req.method !== "GET")) throw e;
+          if (u.pathname !== "/api/state") throw e;
         }
         const expected = req.headers["x-hghub-source"];
         if (expected && sources && expected !== (sources.activeSourceId || "no-source"))
           return json(res, 409, { error: "The active source changed in the Windows app. Reload this page." });
       }
-      if (u.pathname === "/api/catalog" && req.method === "POST")
-        return json(res, 200, await catalog(await body(req)));
+      if (u.pathname === "/api/catalog-tags" && ["GET", "POST"].includes(req.method)) {
+        const sourceId = req.headers["x-hghub-source"];
+        if (typeof sourceId !== "string" || !sourceId || sourceId === "no-source")
+          throw Error("Activate a source to browse its tags.");
+        if (req.method === "GET") return json(res, 200, catalogTags.status(sourceId));
+        const input = await body(req);
+        const sources = await syncScope();
+        if (sources.activeSourceId !== sourceId) throw Error("The active source changed. Reload this page.");
+        return json(res, 200, catalogTags.start(sourceId, input.refresh === true));
+      }
+      if (u.pathname === "/api/catalog" && req.method === "POST") {
+        const input = await body(req);
+        if (input.action === "indexedTag") {
+          if (typeof input.tag !== "string" || !input.tag.trim()) throw Error("Choose a tag.");
+          return json(res, 200, catalogTags.find(scopeId, input.tag.trim(), number(input.page), number(input.size, 20, 100)));
+        }
+        return json(res, 200, await catalog(input));
+      }
       if (u.pathname === "/api/translate" && req.method === "POST") {
         const a = await body(req);
         return json(res, 200, {
@@ -353,6 +383,13 @@ async function handler(req, res) {
           return json(res,200,batches.add(a.saved ? [...state.favs] : [a.id],sources.activeSourceId,state.convertToHevc));
         }
         return json(res,405,{error:"Method not allowed"});
+      }
+      if (u.pathname === "/api/subtitle-series" && req.method === "POST") {
+        const { id, resetContext } = await body(req);
+        const sourceId = req.headers["x-hghub-source"];
+        if (!Number.isSafeInteger(id) || id < 1 || typeof sourceId !== "string" || !sourceId)
+          throw Error("Choose a show before rebuilding its subtitles.");
+        return json(res, 200, subtitles.requestSeries(id, sourceId, resetContext === true));
       }
       const subtitleRequest = /^\/api\/subtitle-requests\/([a-f0-9-]+)$/.exec(u.pathname);
       if(subtitleRequest && req.method === "POST") {

@@ -13,7 +13,8 @@ export function prepareScript(cues) {
     if(/^[a-z]$/i.test(text))reasons.push("isolated letter; may still be a legitimate response or name");
     if(/^(\w+)(?:\s+\1){3,}$/i.test(text) || /^(.)\1{5,}$/u.test(text) || /^[\p{P}\p{S}\s]+$/u.test(text))reasons.push("repeated characters or punctuation fragment");
     if(/^(?:subscribe|follow us|telegram|t\.me\/|www\.|https?:\/\/)/i.test(text))reasons.push("possible branding or overlay");
-    const corroborated=cue.source === "ocr" ? !!(cue.embedded?.length || cue.whisper?.length) : cue.source === "embedded" ? !!(cue.whisper?.length || cue.ocr?.length) : !!(cue.embedded?.length || cue.ocr?.length);
+    const alternate = cue.source === "whisper" ? cue.embedded : cue.whisper;
+    const corroborated = Boolean(cue.ocrVerified || alternate?.length || cue.ocr?.length || (cue.source === "ocr" && cue.embedded?.length));
     const fragment=/^[a-z]$/i.test(text) || /^(.)\1{5,}$/u.test(text) || /^[\p{P}\p{S}\s]+$/u.test(text);
     const branding=/^(?:subscribe|follow us|telegram|t\.me\/)/i.test(text);
     const lowConfidenceFragment=cue.source === "ocr" && !corroborated && /^[a-z]$/i.test(text) && Number.isFinite(cue.confidence) && cue.confidence<0.55 && !knownLetters.has(text.toUpperCase());

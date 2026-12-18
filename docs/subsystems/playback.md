@@ -241,7 +241,7 @@ CSS 横屏到系统横屏、自动旋转回合和退出时的列表重锚；Wind
 
 家庭网页版 `web/Player.tsx` 支持同源 WebVTT 生成字幕与 English CC 开关；字幕绑定当前下载文件键或相同源/作品/集号，直播与离线播放器使用同一轨道组件。识别与翻译由 `server/subtitles.mjs`、`scripts/transcribe.py` 在下载完成后串行执行，原视频保持不变。安装、失败与重启语义见 [家庭网页版](../english-web.md#series-downloads-and-generated-english-subtitles)。
 
-家庭网页版生成字幕现同时执行 Whisper 与 RapidOCR（`scripts/subtitle_ocr.py`），由 `server/subtitle-evidence.mjs` 按时间对齐证据，`Translator.reconcileSubtitle` 对单个时间段纠错并翻译。LLM 不修改时间戳；一侧失败明确显示警告，两侧均无有效证据则失败。旧字幕仅在用户选择重新处理时升级，原视频保持不变。
+家庭网页版生成字幕现同时执行 Whisper 与 RapidOCR（`scripts/subtitle_ocr.py`），由 `server/subtitle-evidence.mjs` 按时间对齐证据，`Translator.reconcileSubtitle` 对单个时间段纠错并翻译。LLM 不修改时间戳；以主文本轨或 Whisper 提供有效片段为成功条件；OCR 故障明确显示警告。旧字幕仅在用户选择重新处理时升级，原视频保持不变。
 
 家庭离线播放与字幕识别通过 `Library.videoFile(job)` 读取当前位置，支持已核验迁移后的外部媒体目录。媒体整理器与字幕处理按单个任务互斥，避免识别期间移动输入文件；生成英文字幕同时保留网页 WebVTT 和 Plex 兼容 SRT。
 
@@ -251,4 +251,4 @@ English CC 通过生成字幕的 `<track>` ref 选择轨道，而非假设 `text
 
 家庭字幕 v5 在逐条翻译前从完整脚本生成分段归纳及全局连续性笔记，翻译后按相邻 cue 分组进行场景英语编辑。`script-layout.mjs` 保留 ID 与时间并标记识别噪声；模型必须返回所有 ID，遗漏/新增/重复会失败。URL、孤立字母等按来源和独立佐证判断，不盲删正常短回答或名字。修正输出、脚本笔记及场景编辑分别断点续作，丢弃垃圾仅改变显示结果而不重排时间。
 
-家庭字幕 v6 在拼接 OCR 文本框之前按全片时间和位置过滤反复出现的浮动水印，再生成字幕时间轴。重建旧字幕时跳过旧版 OCR 和翻译断点，复用语音与内嵌文本轨缓存。
+家庭字幕 v7 优先使用内嵌文本轨，缺少文本轨时使用 Whisper 的对白与时间轴。OCR 仅在文字一致且时间有明显重叠时提供确认标记。翻译和场景润色使用完整脚本的连续性笔记。重建旧字幕时使旧翻译断点失效，复用兼容的识别缓存。

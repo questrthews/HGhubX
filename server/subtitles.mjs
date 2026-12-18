@@ -8,7 +8,7 @@ import { isEnglishSubtitle } from "./translation.mjs";
 import { prepareScript, scriptGroups } from "./script-layout.mjs";
 import { subtitleEvidence } from "./subtitle-evidence.mjs";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const subtitleVersion = 6;
+const subtitleVersion = 7;
 const ocrVersion = 2;
 const running = ["queued", "transcribing", "reading-subtitles", "reconciling", "translating", "reading-embedded", "polishing", "reading-story"];
 const stamp = n => {
@@ -34,6 +34,12 @@ export class Subtitles {
     this.translator = translator;
     this.env = env;
     this.active = null;
+    this.contextFile = path.join(path.dirname(library.dir), "subtitle-context.json");
+    this.contextResets = {};
+    try { this.contextResets = readJson(this.contextFile) || {}; }
+    catch (error) {
+      if (error.code !== "ENOENT") console.warn("Could not read saved subtitle context resets.");
+    }
     this.python = env.HGHUB_WHISPER_PYTHON || path.join(root,"runtime.local","whisper", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
     for (const job of library.jobs) {
       if (running.includes(job.subtitles?.status)) job.subtitles.status = "queued";
@@ -56,18 +62,49 @@ export class Subtitles {
     }
     if (changed) this.library.save();
   }
+  contextKey(id, sourceId) {
+    return JSON.stringify([sourceId || "legacy", id]);
+  }
+
+  requestSeries(id, sourceId, resetContext = false) {
+    const jobs = this.library.jobs.filter(job => job.id === id && job.sourceId === sourceId &&
+      ["complete", "queued", "downloading", "converting"].includes(job.status));
+    if (!jobs.length) throw Error("Download or queue an episode of this show first.");
+    this.checkConfiguration();
+    if (resetContext) {
+      const key = this.contextKey(id, sourceId);
+      const next = { ...this.contextResets, [key]: crypto.randomUUID() };
+      saveJson(this.contextFile, next);
+      this.contextResets = next;
+    }
+    for (const job of jobs) {
+      this.queue(job, true);
+      if (resetContext && job.key === this.active) job.subtitles.rebuildContext = true;
+    }
+    this.library.save();
+    return jobs;
+  }
+
   request(job, regenerate = false) {
     if (["failed", "cancelled"].includes(job.status)) throw Error("Retry the episode download first.");
+    this.checkConfiguration();
+    this.queue(job, regenerate);
+    this.library.save();
+    return job;
+  }
+
+  checkConfiguration() {
     if (!fs.existsSync(this.python)) throw Error("Whisper and OCR are not installed. See the English web setup guide.");
     if (!this.translator.status().configured) throw Error("Configure translation before generating English subtitles.");
+  }
+
+  queue(job, regenerate) {
     if (job.subtitles?.status === "complete" && !regenerate) return job;
     if (job.key === this.active || running.includes(job.subtitles?.status)) {
       job.subtitles.manual = true;
     } else {
       job.subtitles = {status:job.status === "complete" ? "queued" : "waiting-download", done:0, manual:true};
     }
-    this.library.save();
-    return job;
   }
 
   run(script, args) {
@@ -84,15 +121,23 @@ export class Subtitles {
       });
     });
   }
-  async tick() {
+  async tick({ captionRegion, previewSeconds } = {}) {
     this.syncAutomatic();
     if (this.active) return;
     for(const j of this.library.jobs) {
       if(j.status === "complete" && j.subtitles?.status === "waiting-download") j.subtitles.status = "queued";
     }
-    const job = this.library.jobs.find(j => j.status === "complete" && !j.organizing && j.subtitles?.status === "queued");
-    if (!job) return;
+    const ready = this.library.jobs.filter(j => j.status === "complete" && !j.organizing && j.subtitles?.status === "queued");
+    const first = ready[0];
+    if (!first) return;
+    const key = this.contextKey(first.id, first.sourceId);
+    const job = ready.reduce((next, candidate) =>
+      this.contextKey(candidate.id, candidate.sourceId) === key && candidate.ep < next.ep ? candidate : next,
+      first,
+    );
     this.active = job.key;
+    delete job.subtitles.rebuildContext;
+    const contextReset = this.contextResets[this.contextKey(job.id, job.sourceId)];
     job.subtitles.pipelineVersion = subtitleVersion;
     job.subtitles.retryRevision = 1;
     const dir = path.join(this.library.dir, job.key);
@@ -105,45 +150,68 @@ export class Subtitles {
       if (!this.translator.status().configured) throw Error("Configure Ollama translation, then retry subtitles.");
       const warnings = [];
       let speech = {segments:[]}, ocr = {segments:[]};
-      job.subtitles.status="reading-embedded";this.library.save();
-      if(!fs.existsSync(embeddedFile))saveJson(embeddedFile,await extractEmbedded(input,{ffmpeg:this.library.ffmpeg,ffprobe:this.library.ffprobe,onProcess:child=>{this.process=child;}}));
-      const embedded=readJson(embeddedFile);
-      if(embedded.unsupportedTracks)warnings.push("Some embedded subtitle tracks are images and cannot be extracted as text.");
-      job.subtitles.status = "transcribing"; this.library.save();
-      try {
-        if (!fs.existsSync(transcript)) await this.run("transcribe.py",[input,transcript,"--model",this.env.HGHUB_WHISPER_MODEL || "small","--cache",path.join(root,"runtime.local","whisper-models")]);
-        speech = readJson(transcript);
-      } catch {warnings.push("Speech recognition failed; using the available embedded/OCR subtitle evidence.");}
-      if (!exists()) return;
-      job.subtitles.status = "reading-subtitles"; this.library.save();
-      try {
-        if (fs.existsSync(optical)) {
-          try { ocr = readJson(optical); } catch { /* Rebuild an unreadable OCR cache. */ }
+      let embedded = {segments:[]};
+      if (captionRegion) {
+        job.subtitles.status = "reading-subtitles"; this.library.save();
+        if (!fs.existsSync(optical)) {
+          const args = [input, optical, "--region", ...captionRegion.map(String)];
+          if (previewSeconds) args.push("--seconds", String(previewSeconds));
+          await this.run("subtitle_ocr.py", args);
         }
-        if (ocr.version !== ocrVersion) {
-          ocr = {segments:[]};
-          await this.run("subtitle_ocr.py",[input,optical]);
-          ocr = readJson(optical);
+        ocr = readJson(optical);
+      } else {
+        job.subtitles.status="reading-embedded";this.library.save();
+        if(!fs.existsSync(embeddedFile))saveJson(embeddedFile,await extractEmbedded(input,{ffmpeg:this.library.ffmpeg,ffprobe:this.library.ffprobe,onProcess:child=>{this.process=child;}}));
+        embedded=readJson(embeddedFile);
+        if(embedded.unsupportedTracks)warnings.push("Some embedded subtitle tracks are images and cannot be extracted as text.");
+        job.subtitles.status = "transcribing"; this.library.save();
+        try {
+          if (!fs.existsSync(transcript)) await this.run("transcribe.py",[input,transcript,"--model",this.env.HGHUB_WHISPER_MODEL || "small","--cache",path.join(root,"runtime.local","whisper-models")]);
+          speech = readJson(transcript);
+        } catch {
+          if (!exists()) return;
+          if (!embedded.segments.length) throw Error("Speech recognition failed. Check the local Whisper installation and retry subtitles.");
+          warnings.push("Speech recognition failed; using the selectable subtitle track.");
+        }
+        if (!exists()) return;
+        if (!Array.isArray(speech.segments)) throw Error("Invalid speech recognition output.");
+        if (!speech.segments.length && !embedded.segments.length) {
+          throw Error("No speech or selectable subtitles were detected. OCR only verifies existing cues.");
+        }
+        job.subtitles.status = "reading-subtitles"; this.library.save();
+        try {
+          if (fs.existsSync(optical)) {
+            try { ocr = readJson(optical); } catch { /* Rebuild an unreadable OCR cache. */ }
+          }
           if (ocr.version !== ocrVersion) {
             ocr = {segments:[]};
-            throw Error("Outdated OCR evidence.");
+            await this.run("subtitle_ocr.py",[input,optical]);
+            ocr = readJson(optical);
+            if (ocr.version !== ocrVersion) {
+              ocr = {segments:[]};
+              throw Error("Outdated OCR evidence.");
+            }
           }
+        } catch {
+          ocr = {segments:[]};
+          warnings.push("OCR failed; using the available embedded/speech evidence. Reprocess after checking the OCR installation.");
         }
-      } catch {
-        ocr = {segments:[]};
-        warnings.push("OCR failed; using the available embedded/speech evidence. Reprocess after checking the OCR installation.");
       }
       if (!exists()) return;
-      if (!Array.isArray(speech.segments) || !Array.isArray(ocr.segments)) throw Error("Invalid recognition output.");
-      const cues = prepareScript(subtitleEvidence(speech,ocr,embedded));
-      if (!cues.length) throw Error("Neither speech nor readable subtitle text was detected.");
+      if (!Array.isArray(ocr.segments)) throw Error("Invalid recognition output.");
+      const cues = prepareScript(captionRegion
+        ? ocr.segments.filter(cue => Number.isFinite(cue.start) && cue.start >= 0 && Number.isFinite(cue.end)
+            && cue.end > cue.start && typeof cue.text === "string" && cue.text.trim())
+          .map(cue => ({...cue, source: "ocr"}))
+        : subtitleEvidence(speech,ocr,embedded));
+      if (!cues.length) throw Error(captionRegion ? "No captions found in the selected region." : "No usable speech or selectable subtitle cues were detected.");
       let priorContinuity="";
-      const prior=this.library.jobs.filter(j=>j.key!==job.key && j.id===job.id && (j.sourceId || "legacy")===(job.sourceId || "legacy") && j.ep<job.ep && j.subtitles?.status==="complete" && j.subtitles.version===subtitleVersion).sort((a,b)=>b.ep-a.ep)[0];
+      const prior=this.library.jobs.filter(j=>j.key!==job.key && j.id===job.id && (j.sourceId || "legacy")===(job.sourceId || "legacy") && j.ep<job.ep && j.subtitles?.status==="complete" && j.subtitles.version===subtitleVersion && j.subtitles.contextReset===contextReset).sort((a,b)=>b.ep-a.ep)[0];
       if(prior) {
-        try {priorContinuity=readJson(path.join(this.library.dir,prior.key,"reconciled.json")).storyContext || "";}
+        try {priorContinuity=readJson(path.join(this.library.dir,prior.key,"reconciled.json")).storyContext?.slice(0, 800) || "";}
         catch {warnings.push("Earlier episode notes were unavailable; using this episode's complete script.");}
       }
-      const fingerprint = crypto.createHash("sha256").update(JSON.stringify({cues,priorContinuity,translator:this.translator.status(),policy:"overlay-filtered-scenes-v6"})).digest("hex");
+      const fingerprint = crypto.createHash("sha256").update(JSON.stringify({cues,priorContinuity,contextReset,translator:this.translator.status(),policy:"whisper-primary-verified-ocr-v7"})).digest("hex");
       let data = {version:subtitleVersion,fingerprint,cues};
       if(fs.existsSync(checkpoint)) {
         const old = readJson(checkpoint);
@@ -152,12 +220,13 @@ export class Subtitles {
       job.subtitles.total = data.cues.length * 2;
       job.subtitles.warnings = warnings;
       job.subtitles.evidence = {speech:speech.segments.length,ocr:ocr.segments.length,embedded:embedded.segments.length};
-      if(!data.storyContext) {
+      if(typeof data.storyContext !== "string") {
         job.subtitles.status="reading-story";this.library.save();
         data.storyContext=await this.translator.storyContext(data.cues,priorContinuity);
         if(!exists())return;
         saveJson(checkpoint,data);
       }
+      if (!data.storyContext) warnings.push("Story notes could not be generated. Translation used nearby dialogue.");
       const scenes=scriptGroups(data.cues.map(c=>({id:c.id,sourceText:c.text,noise:c.noise})),{maxItems:12,maxCharacters:3600});
       const sceneFor=new Map();
       for(const scene of scenes)for(const line of scene)sceneFor.set(line.id,scene);
@@ -176,9 +245,7 @@ export class Subtitles {
               cue.draft = "[unclear]";
             }
           }
-          if(cue.draft === "[no dialogue]" && !cue.noise.allowOmit) {
-            cue.noise.reasons.push("recognition marked non-dialogue; check against scene context");cue.noise.allowOmit=true;
-          }
+          if (cue.draft === "[no dialogue]" && !cue.noise.allowOmit) cue.draft = "[unclear]";
           if(!isEnglishSubtitle(cue.draft))throw Error("A script cue was not translated into English; output was not published.");
           if(!exists())return;
           saveJson(checkpoint,data);
@@ -229,10 +296,16 @@ export class Subtitles {
       job.subtitles.status = "complete";
       job.subtitles.completedAt = Date.now();
       job.subtitles.version = subtitleVersion;
+      job.subtitles.contextReset = contextReset;
     } catch(e) {
       if (exists()) {job.subtitles.status = "failed"; job.subtitles.error = e.message;}
     } finally {
-      this.active = null; this.process = null; this.library.save();
+      this.active = null;
+      this.process = null;
+      if (exists() && job.subtitles.rebuildContext) {
+        job.subtitles = { status: "queued", done: 0, manual: true };
+      }
+      this.library.save();
     }
   }
 }

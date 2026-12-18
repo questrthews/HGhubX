@@ -131,7 +131,7 @@ def assemble_captions(frames):
             "overlaysFiltered": len(overlays), "segments": segments}
 
 
-def sample_rows(source):
+def sample_rows(source, region=None, seconds=None):
     import av
     import cv2
     from rapidocr import RapidOCR
@@ -146,12 +146,22 @@ def sample_rows(source):
             t = frame.time
             if t is None or t < next_sample:
                 continue
+            if seconds is not None and t >= seconds:
+                break
             next_sample = t + SAMPLE_INTERVAL
             if len(frames) >= 100000:
                 raise RuntimeError("OCR sample limit exceeded")
             img = frame.to_ndarray(format="bgr24")
             height, width = img.shape[:2]
-            img = img[int(height * 0.55):, :]
+            if region is None:
+                img = img[int(height * 0.55):, :]
+            else:
+                left, top, right, bottom = region
+                img = img[int(height * top / 100):int(height * bottom / 100),
+                          int(width * left / 100):int(width * right / 100)]
+                if not img.size:
+                    raise RuntimeError("Caption crop is empty at the video's resolution")
+                width = img.shape[1]
             if width > 1280:
                 img = cv2.resize(img, (1280, max(1, round(img.shape[0] * 1280 / width))))
             found = engine(img)
@@ -162,7 +172,7 @@ def sample_rows(source):
                     if score < 0.55 or not text:
                         continue
                     x = float(box[:, 0].mean()) / img.shape[1]
-                    if 0.15 <= x <= 0.85:
+                    if region is not None or 0.15 <= x <= 0.85:
                         y = float(box[:, 1].mean()) / img.shape[0]
                         rows.append((y, x, text, score))
             frames.append((t, sorted(rows, key=lambda row: row[3], reverse=True)[:24]))
@@ -173,8 +183,21 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("input")
     parser.add_argument("output")
+    parser.add_argument("--region", type=float, nargs=4, metavar=("LEFT", "TOP", "RIGHT", "BOTTOM"))
+    parser.add_argument("--seconds", type=int)
     args = parser.parse_args()
-    result = assemble_captions(sample_rows(args.input))
+    if args.region:
+        left, top, right, bottom = args.region
+        if not (0 <= left < right <= 100 and 0 <= top < bottom <= 100):
+            parser.error("region must be a nonempty rectangle within 0–100 percent")
+    if args.seconds is not None and args.seconds <= 0:
+        parser.error("seconds must be positive")
+    result = assemble_captions(sample_rows(args.input, args.region, args.seconds))
+    if args.region:
+        result["region"] = args.region
+    if args.seconds is not None:
+        for segment in result["segments"]:
+            segment["end"] = min(segment["end"], args.seconds)
     with open(args.output + ".tmp", "w", encoding="utf-8") as output:
         json.dump(result, output, ensure_ascii=False)
     os.replace(args.output + ".tmp", args.output)

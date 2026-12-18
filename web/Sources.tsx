@@ -1,12 +1,26 @@
 import { useEffect, useRef, useState } from "react";
 import { englishSourceName } from "../src/shared/model/sourceProfiles";
 
+type Group = { id: string; name: string };
+type GroupState = { groups: Group[]; assignments: Record<string, string> };
+
+const browserCatalogs = [
+  { name: "Dramagas · PineDrama", url: "https://dramagas.com/en/platform/PineDrama" },
+  { name: "Dramagas · Melolo", url: "https://dramagas.com/en/platform/Melolo" },
+];
+
 export default function Sources({ initial, onError, onManage }: {
   initial: any; onError: (error: unknown) => void; onManage: () => void;
 }) {
   const [snapshot, setSnapshot] = useState(initial || { sources: [] });
   const [open, setOpen] = useState(false), [query, setQuery] = useState("");
   const [busy, setBusy] = useState("");
+  const [organization, setOrganization] = useState<GroupState | null>(null);
+  const [groupId, setGroupId] = useState("");
+  const [organizing, setOrganizing] = useState(false);
+  const [groupName, setGroupName] = useState("");
+  const [savingGroup, setSavingGroup] = useState(false);
+  const [groupLoadError, setGroupLoadError] = useState("");
   const activeId = useRef(initial?.activeSourceId);
   useEffect(() => {
     let alive = true;
@@ -26,14 +40,53 @@ export default function Sources({ initial, onError, onManage }: {
     void refresh(); const timer = setInterval(() => void refresh(), 6000);
     return () => { alive = false; clearInterval(timer); };
   }, []);
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    setGroupLoadError("");
+    fetch("/api/source-groups").then(async response => {
+      if (!response.ok) throw Error("Could not load source groups.");
+      const next = await response.json();
+      if (alive) setOrganization(next);
+    }).catch(error => { if (alive) setGroupLoadError(error.message); });
+    return () => { alive = false; };
+  }, [open]);
+
   const sources = [...(snapshot.sources || [])].sort((a: any, b: any) => Number(b.active) - Number(a.active) || englishSourceName(a).localeCompare(englishSourceName(b)));
   const active = sources.find((source: any) => source.active);
+  const group = organization?.groups.find(item => item.id === groupId);
+  const selectedGroupId = group?.id || "";
+  const search = query.trim().toLowerCase();
+  const matchingCatalogs = !organizing && !selectedGroupId
+    ? browserCatalogs.filter(catalog => catalog.name.toLowerCase().includes(search))
+    : [];
   const filtered = sources.filter((source: any) =>
+    (organizing || (organization?.assignments[source.id] || "") === selectedGroupId) &&
     [englishSourceName(source), source.name, source.summary, source.sampleText, ...(source.origins || [])]
-      .join(" ").toLowerCase().includes(query.trim().toLowerCase()));
+      .join(" ").toLowerCase().includes(search));
   const host = (source: any) => {
     try { return new URL(source.origins?.[0]).hostname; } catch { return ""; }
   };
+  async function updateGroup(input: object) {
+    setSavingGroup(true);
+    try {
+      const response = await fetch("/api/source-groups", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      });
+      const next = await response.json();
+      if (!response.ok) throw Error(next.error || "Could not save source groups.");
+      setOrganization(next);
+      return true;
+    } catch (error) {
+      onError(error);
+      return false;
+    } finally {
+      setSavingGroup(false);
+    }
+  }
+
   async function choose(source: any) {
     if (source.active) { setOpen(false); return; }
     setBusy(source.id);
@@ -50,15 +103,59 @@ export default function Sources({ initial, onError, onManage }: {
     <div className="source-current">
       <div><span className="muted">Source</span><strong>{active ? englishSourceName(active) : "No source selected"}</strong>
         {active?.summary && <small>{active.summary}</small>}</div>
-      <button aria-expanded={open} aria-controls="source-picker" onClick={() => setOpen(!open)}>Change source <span aria-hidden>▾</span></button>
+      <button aria-expanded={open} aria-controls="source-picker" onClick={() => {
+        if (!open) { setGroupId(""); setOrganizing(false); setQuery(""); }
+        setOpen(!open);
+      }}>Change source <span aria-hidden>▾</span></button>
     </div>
     {open && <div id="source-picker" className="source-picker">
       <div className="toolbar"><input autoFocus aria-label="Find a source" placeholder="Find a source or content type…" value={query} onChange={event => setQuery(event.target.value)} />
         <button onClick={onManage}>Manage sources</button><button onClick={() => setOpen(false)}>Close</button></div>
-      <p className="muted">Descriptions use the source’s listed categories and a small recent catalog sample.</p>
-      {!sources.length && <p>Import a source in Settings or the Windows source manager.</p>}
-      {!!sources.length && !filtered.length && <p>No matching sources.</p>}
-      <div className="source-grid">{filtered.map((source: any) => <button key={source.id} className={`source-card ${source.active ? "active" : ""}`} disabled={!!busy} aria-pressed={source.active} onClick={() => void choose(source)}>
+      {!organization && (groupLoadError ? <p role="alert">{groupLoadError} Close and reopen the picker to retry.</p> : <p role="status">Loading source groups…</p>)}
+      {organization && <>
+        <div className="toolbar">
+          <button aria-pressed={!organizing && !selectedGroupId} onClick={() => { setOrganizing(false); setGroupId(""); }}>Regular sources</button>
+          {organization.groups.map(item => <button key={item.id} aria-pressed={!organizing && selectedGroupId === item.id}
+            onClick={() => { setOrganizing(false); setGroupId(item.id); }}>{item.name}</button>)}
+          <button aria-pressed={organizing} onClick={() => setOrganizing(!organizing)}>Organize groups</button>
+        </div>
+        {organizing && <div className="toolbar">
+          <form className="toolbar" onSubmit={async event => {
+            event.preventDefault();
+            if (await updateGroup({ action: "create", name: groupName })) setGroupName("");
+          }}>
+            <input aria-label="New source group name" placeholder="New group name" value={groupName} maxLength={32}
+              onChange={event => setGroupName(event.target.value)} />
+            <button disabled={savingGroup || !groupName.trim()}>Create group</button>
+          </form>
+          {organization.groups.filter(item => !Object.values(organization.assignments).includes(item.id)).map(item =>
+            <button key={item.id} disabled={savingGroup} onClick={() => void updateGroup({ action: "delete", groupId: item.id })}>
+              Delete empty group {item.name}
+            </button>
+          )}
+        </div>}
+      </>}
+      {!!matchingCatalogs.length && <div className="toolbar" aria-label="Browser catalogs" role="group">
+        <span className="muted">Opens in a new tab</span>
+        {matchingCatalogs.map(catalog => <a key={catalog.url} className="button" href={catalog.url}
+          target="_blank" rel="noopener noreferrer">{catalog.name}</a>)}
+      </div>}
+      {!!filtered.length && <p className="muted">Descriptions use the source’s listed categories and a small recent catalog sample.</p>}
+      {!sources.length && !search && <p>Import a source in Settings or the Windows source manager.</p>}
+      {organization && (!!sources.length || !!search) && !filtered.length && !matchingCatalogs.length &&
+        <p>No matching sources in this group.</p>}
+      <div className="source-grid">{organization && filtered.map((source: any) => organizing
+        ? <div className="source-card" key={source.id}>
+            <strong>{englishSourceName(source)}</strong>
+            <label>Group for {englishSourceName(source)}
+              <select value={organization.assignments[source.id] || ""} disabled={savingGroup}
+                onChange={event => void updateGroup({ action: "assign", sourceId: source.id, groupId: event.target.value })}>
+                <option value="">Regular sources</option>
+                {organization.groups.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+              </select>
+            </label>
+          </div>
+        : <button key={source.id} className={`source-card ${source.active ? "active" : ""}`} disabled={!!busy} aria-pressed={source.active} onClick={() => void choose(source)}>
         <strong>{englishSourceName(source)}</strong>
         {source.name !== englishSourceName(source) && <span className="source-original">{source.name}</span>}
         <span className="source-host">{host(source)}</span>

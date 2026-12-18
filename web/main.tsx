@@ -93,6 +93,13 @@ function translated(text: string) {
   }
   return p;
 }
+function tagNames(entries: unknown[]): string[] {
+  const names = entries.flatMap(entry => {
+    const value = typeof entry === "string" ? entry : (entry as { name?: unknown } | null)?.name;
+    return typeof value === "string" && value.trim() ? [value.trim()] : [];
+  });
+  return [...new Set(names)];
+}
 function subtitleStatus(status: string) {
   return ({"reading-story":"Reading the full script for context","reading-embedded":"Reading existing subtitles","transcribing":"Recognizing speech","reading-subtitles":"Reading onscreen text","reconciling":"Translating and correcting","polishing":"Improving scene wording","waiting-download":"Waiting for download","paused":"Automatic generation paused","queued":"Queued","complete":"Ready","failed":"Needs retry"} as Record<string,string>)[status] || status;
 }
@@ -296,7 +303,13 @@ function App() {
     [search, setSearch] = useState(""),
     [scope, setScope] = useState("feed"),
     [category, setCategory] = useState(""),
-    [tags, setTags] = useState<any[]>([]),
+    [indexedTags, setIndexedTags] = useState<string[]>([]),
+    [tagPickerOpen, setTagPickerOpen] = useState(false),
+    [editingBlockedTags, setEditingBlockedTags] = useState(false),
+    [tagChanges, setTagChanges] = useState<Record<string, boolean>>({}),
+    [savingTags, setSavingTags] = useState(false),
+    [loadingTags, setLoadingTags] = useState(false),
+    [tagIndex, setTagIndex] = useState<{status: string; scanned: number; pages: number; tags: {name: string; count: number}[]} | null>(null),
     [englishSearch, setEnglishSearch] = useState(true);
   const [detail, setDetail] = useState<Video | null>(null),
     [episode, setEpisode] = useState(1),
@@ -312,6 +325,8 @@ function App() {
     .concat(jobs.filter(job => job.status === "queued"));
   const interrupted = jobs.filter(job => job.status === "failed" || job.status === "cancelled").reverse();
   const downloaded = jobs.filter(job => job.status === "complete");
+  const subtitleJobs = jobs.filter(job => job.subtitles && job.subtitles.status !== "complete");
+  const subtitlePending = subtitleJobs.filter(job => !["failed", "paused"].includes(job.subtitles!.status)).length;
 
   function openQueue() {
     setTab("queue");
@@ -402,7 +417,9 @@ function App() {
               ? "category"
               : scope === "tag"
                 ? "tag"
-                : scope === "rank"
+                : scope === "indexedTag"
+                  ? "indexedTag"
+                  : scope === "rank"
                   ? "rank"
                   : "feed",
           {
@@ -434,7 +451,7 @@ function App() {
     return () => {
       alive = false;
     };
-  }, [ready, tab, page, search, scope, category]);
+  }, [ready, tab, page, search, scope, category, scope === "indexedTag" ? tagIndex?.scanned : undefined]);
   useEffect(() => {
     if (!detail) {
       setStream("");
@@ -509,6 +526,92 @@ function App() {
       tell(e);
     }
   }
+  useEffect(() => {
+    if ((!tagPickerOpen && scope !== "indexedTag") || tagIndex?.status !== "scanning") return;
+    let alive = true;
+    const timer = setInterval(() => {
+      void api<NonNullable<typeof tagIndex>>("/api/catalog-tags").then(index => {
+        if (alive) setTagIndex(index);
+      }).catch(() => {});
+    }, 2500);
+    return () => { alive = false; clearInterval(timer); };
+  }, [tagPickerOpen, scope, tagIndex?.status]);
+
+  async function startTagIndex(refresh = false) {
+    setLoadingTags(true);
+    try {
+      setTagIndex(await api("/api/catalog-tags", { refresh }));
+    } catch (error) { tell(error); }
+    finally { setLoadingTags(false); }
+  }
+
+  async function saveBlockedTags() {
+    const blocked = new Set(sharedRef.current.blockedTags);
+    for (const [tag, checked] of Object.entries(tagChanges)) {
+      if (checked) blocked.add(tag);
+      else blocked.delete(tag);
+    }
+    if (blocked.size > 1000) {
+      tell(new Error("You can block up to 1,000 tags per source."));
+      return;
+    }
+    setSavingTags(true);
+    try {
+      const saved = await patch({ blockedTags: [...blocked] });
+      setBlockTags(saved.blockedTags.join(", "));
+      if ((scope === "tag" || scope === "indexedTag") && blocked.has(category)) {
+        setScope("feed");
+        setPage(1);
+      }
+      setTagChanges({});
+      setEditingBlockedTags(false);
+      setNotice("Blocked tags saved");
+    } catch (error) { tell(error); }
+    finally { setSavingTags(false); }
+  }
+
+  function tagButton(tag: string, source: "tag" | "indexedTag", count?: number) {
+    const blocked = shared.blockedTags.includes(tag);
+    if (editingBlockedTags) {
+      const checked = Object.prototype.hasOwnProperty.call(tagChanges, tag) ? tagChanges[tag] : blocked;
+      return <label className="check" key={tag}>
+        <input type="checkbox" checked={checked} disabled={savingTags} onChange={event => {
+          const selected = event.target.checked;
+          setTagChanges(changes => ({ ...changes, [tag]: selected }));
+        }} />
+        <Text text={tag} />{count !== undefined && " (" + count + ")"}
+      </label>;
+    }
+    return <button key={tag} disabled={blocked} onClick={() => {
+      setCategory(tag);
+      setScope(source);
+      setSearch("");
+      setPage(1);
+      setTagPickerOpen(false);
+    }}><Text text={tag} />{count !== undefined && " (" + count + ")"}{blocked && " · Blocked"}</button>;
+  }
+
+  async function toggleTagPicker() {
+    setTagPickerOpen(open => !open);
+    const active = status.sources?.sources?.find((source: any) => source.active);
+    if (tagPickerOpen || loadingTags || indexedTags.length) return;
+    if (active?.capabilities?.catalog?.tags === false) {
+      await startTagIndex();
+      return;
+    }
+    setLoadingTags(true);
+    try {
+      const directory = await catalog("tags");
+      const entries = (directory.categories || []).flatMap((group: { tags?: unknown[] }) => group.tags || []);
+      const names = tagNames([...entries, ...(directory.items || []), ...(directory.tags || [])]);
+      setIndexedTags(names);
+      if (!names.length) setTagIndex(await api("/api/catalog-tags", {}));
+    } catch {
+      try { setTagIndex(await api("/api/catalog-tags", {})); } catch (error) { tell(error); }
+    } finally {
+      setLoadingTags(false);
+    }
+  }
   async function startBatch(saved = false) {
     try {
       const batch = await api<DownloadBatch>("/api/download-batches", saved ? {saved:true} : {id:detail?.id});
@@ -517,8 +620,22 @@ function App() {
     } catch(e) {tell(e);}
   }
   async function makeSubtitles(job: Job, regenerate = false) {
-    try { await api(`/api/subtitles/${job.key}`, {regenerate}); setJobs(await api("/api/downloads")); setNotice("OCR, speech recognition, and English correction queued"); }
-    catch(e) {tell(e);}
+    try {
+      const updated = await api<Job>(`/api/subtitles/${job.key}`, { regenerate });
+      setJobs(current => current.map(item => item.key === updated.key ? { ...item, subtitles: updated.subtitles } : item));
+      setNotice("English subtitle generation requested");
+    } catch (error) { tell(error); }
+  }
+  async function rebuildShowSubtitles(id: number, resetContext = false) {
+    try {
+      const queued = await api<Job[]>("/api/subtitle-series", { id, resetContext });
+      const byKey = new Map(queued.map(job => [job.key, job]));
+      setJobs(current => current.map(job => byKey.get(job.key) ?? job));
+      setDetail(null);
+      setOffline(null);
+      setTab("subtitles");
+      setNotice((resetContext ? "Show context reset. " : "") + "English subtitles requested for " + queued.length + " episode(s)");
+    } catch (error) { tell(error); }
   }
   async function download(episodes: number[]) {
     if (!detail) return;
@@ -567,7 +684,7 @@ function App() {
       (tab === "history" ||
         !shared.hideWatched ||
         !shared.history.some((h) => h.id === v.id)) &&
-      !v.tags?.some((t) => shared.blockedTags.includes(t)) &&
+      !v.tags?.some((t) => typeof t === "string" && shared.blockedTags.includes(t.trim())) &&
       !shared.blockedCreators.some(
         (c) => String(c) === String(v.author?.id) || c === v.author?.name,
       ),
@@ -636,6 +753,7 @@ function App() {
             ["favorites", "Favorites"],
             ["history", "Continue watching"],
             ["queue", queue.length ? `Queue (${queue.length})` : "Queue"],
+            ["subtitles", subtitlePending ? "Subtitles (" + subtitlePending + ")" : "Subtitles"],
             ["downloads", "Downloads"],
             ["settings", "Settings"],
           ].map(([k, label]) => (
@@ -754,6 +872,8 @@ function App() {
                   Download episode
                 </button>
                 <button onClick={() => startBatch()}>Download whole series</button>
+                <button onClick={() => rebuildShowSubtitles(detail.id)}>Rebuild subtitles for this show</button>
+                <button onClick={() => rebuildShowSubtitles(detail.id, true)}>Reset subtitle context and rebuild</button>
                 <button onClick={async () => {
                   try {
                     const job = await api<Job>("/api/downloads", {id:detail.id, ep:episode, title:detail.title, quality:"auto"});
@@ -907,14 +1027,8 @@ function App() {
                       Popular
                     </button>
                     <button
-                      onClick={async () => {
-                        try {
-                          const r = await catalog("tags");
-                          setTags(r.categories || []);
-                        } catch (e) {
-                          tell(e);
-                        }
-                      }}
+                      aria-expanded={tagPickerOpen}
+                      onClick={() => void toggleTagPicker()}
                     >
                       Browse tags
                     </button>
@@ -932,31 +1046,54 @@ function App() {
                       {(status.categories?.length ? status.categories : status.sources?.sources?.find((s: any) => s.active)?.catalog?.channels || []).map((c: any) => <option key={c.id} value={c.id}>{c.label || c.name}</option>)}
                     </select>
                   </div>
-                  {tags.length > 0 && (
-                    <details open>
-                      <summary>Tags</summary>
-                      {tags.map((group, i) => (
-                        <div key={i}>
-                          <Text text={group.name} />
-                          <div className="toolbar">
-                            {(group.tags || []).map((t: any, j: number) => (
-                              <button
-                                key={j}
-                                onClick={() => {
-                                  setCategory(t.name);
-                                  setScope("tag");
-                                  setSearch("");
-                                  setPage(1);
-                                  setTags([]);
-                                }}
-                              >
-                                <Text text={t.name} />
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      ))}
-                    </details>
+                  {(scope === "tag" || scope === "indexedTag") && (
+                    <div className="toolbar">
+                      <span>Tag <Text text={category} /></span>
+                      <button onClick={() => {
+                        setScope("feed");
+                        setPage(1);
+                      }}>Clear tag</button>
+                    </div>
+                  )}
+                  {tagPickerOpen && (
+                    <section aria-label="Tag filters">
+                      <div className="toolbar">
+                        {editingBlockedTags ? <>
+                          <button disabled={savingTags || !Object.keys(tagChanges).length} onClick={() => void saveBlockedTags()}>Save blocked tags</button>
+                          <button disabled={savingTags} onClick={() => {
+                            setTagChanges({});
+                            setEditingBlockedTags(false);
+                          }}>Cancel</button>
+                        </> : <button onClick={() => setEditingBlockedTags(true)}>Select tags to block</button>}
+                      </div>
+                      {editingBlockedTags && shared.blockedTags.length > 0 && <>
+                        <h2>Blocked tags</h2>
+                        <div className="toolbar">{shared.blockedTags.map(tag => tagButton(tag, "tag"))}</div>
+                      </>}
+                      {loadingTags && <p role="status">Loading source tags…</p>}
+                      {indexedTags.length > 0 && (
+                        <>
+                          <h2>Source tags</h2>
+                          <div className="toolbar">{indexedTags.filter(tag => !editingBlockedTags || !shared.blockedTags.includes(tag)).map(tag => tagButton(tag, "tag"))}</div>
+                        </>
+                      )}
+                      {!tagIndex && !loadingTags && indexedTags.length > 0 && <button onClick={() => void startTagIndex()}>Scan catalog for more tags</button>}
+                      {tagIndex && (
+                        <>
+                          <h2>Catalog tags</h2>
+                          <p role="status">{tagIndex.status === "complete" ? "Catalog index ready" :
+                            tagIndex.status === "scanning" ? "Scanning catalog" :
+                            tagIndex.status === "limited" ? "Index covers part of this catalog" : "Catalog scan paused"}
+                            {tagIndex.pages > 0 && " · " + tagIndex.scanned + "/" + tagIndex.pages + " pages"}
+                          </p>
+                          {tagIndex.status !== "scanning" && <button disabled={loadingTags} onClick={() => void startTagIndex(tagIndex.status !== "paused")}>
+                            {tagIndex.status === "paused" ? "Resume scan" : "Refresh tag index"}
+                          </button>}
+                          <div className="toolbar">{tagIndex.tags.filter(({name}) => !editingBlockedTags || (!shared.blockedTags.includes(name) && !indexedTags.includes(name))).map(({name, count}) => tagButton(name, "indexedTag", count))}</div>
+                          {tagIndex.status === "complete" && !tagIndex.tags.length && <p>No tags were found in this catalog.</p>}
+                        </>
+                      )}
+                    </section>
                   )}
                 </>
               )}
@@ -1007,6 +1144,10 @@ function App() {
                         >
                           {shared.favs.includes(v.id) ? "★ Saved" : "☆ Save"}
                         </button>
+                        {tab === "favorites" && <>
+                          <button onClick={() => rebuildShowSubtitles(v.id)}>Rebuild show subtitles</button>
+                          <button onClick={() => rebuildShowSubtitles(v.id, true)}>Reset subtitle context and rebuild</button>
+                        </>}
                       </article>
                     ))}
                   </div>
@@ -1065,6 +1206,25 @@ function App() {
                   </article>
                 ))}
               </section>}
+            </>
+          )}
+          {tab === "subtitles" && (
+            <>
+              <h1>Subtitle queue</h1>
+              {!subtitleJobs.length && <p>No pending subtitle jobs.</p>}
+              {subtitleJobs.map(job => {
+                const subtitles = job.subtitles!;
+                return (
+                  <article className="job" key={job.key}>
+                    <Text as="h2" text={job.title} />
+                    <p>Episode {job.ep} · {subtitleStatus(subtitles.status)}</p>
+                    {!!subtitles.total && <progress aria-label="Subtitle progress" max={subtitles.total} value={subtitles.done || 0} />}
+                    {subtitles.error && <p className="error">{subtitles.error}</p>}
+                    {job.status === "complete" && ["failed", "paused"].includes(subtitles.status) &&
+                      <button onClick={() => makeSubtitles(job, true)}>Retry subtitles</button>}
+                  </article>
+                );
+              })}
             </>
           )}
           {tab === "downloads" && (
@@ -1191,7 +1351,7 @@ function App() {
                 <button
                   onClick={() =>
                     patch({
-                      blockedTags: blockTags
+                      blockedTags: blockTags === shared.blockedTags.join(", ") ? shared.blockedTags : blockTags
                         .split(",")
                         .map((x) => x.trim())
                         .filter(Boolean),

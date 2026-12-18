@@ -264,3 +264,5 @@
 - 2026-12-11: Subtitle completion requires the full embedded text cue set, not just recognized speech. Audio/video-only stream maps discard selectable subtitles. Preserve text tracks during remux, keep primary cue timing, reject untranslated CJK before caching/publishing, and never use source text as missing-English fallback. Generated embedded-track and mocked-LLM checks are recorded in the household guide.
 
 - 2026-12-11: Repeating the same reconciliation request does not reliably repair mixed-language drafts. Feed the rejected draft into a focused repair step. Narrative editing needs whole-script continuity notes plus bounded scene context, stable cue IDs, explicit noise provenance, and per-stage checkpoints; context is not permission to invent dialogue or drop valid short responses. Synthetic remote-model and interruption checks are documented in the household guide.
+
+- 2026-12-13: Treat OCR as verification for generated English subtitles. An unmatched or contaminated OCR box must never become dialogue or enter the LLM context. Use selectable subtitle or Whisper timings and invalidate translation checkpoints when changing evidence policies.
