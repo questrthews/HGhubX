@@ -55,7 +55,7 @@ export class TikLockExport {
   // Called every few seconds; exports only when the finished downloads changed.
   tick() {
     if (!this.config.archive || this.running) return;
-    const sig = this.library.jobs.filter((j) => j.status === "complete").map((j) => `${j.key}:${j.title}:${j.mediaTitle || ""}`).join("|");
+    const sig = this.library.jobs.filter((j) => j.status === "complete").map((j) => `${j.key}:${j.title}:${j.mediaTitle || ""}:${j.media?.root || ""}:${j.media?.relative || ""}`).join("|");
     if (sig === this.signature) return;
     this.signature = sig;
     return this.run().catch(() => {});

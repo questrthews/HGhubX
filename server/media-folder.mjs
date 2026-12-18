@@ -103,7 +103,8 @@ export class MediaFolder {
   async tick(subtitleActive) {
     if(this.active)return;
     const job=this.library.jobs.find(j=>j.status==="complete" && j.key!==subtitleActive && (!j.storageError || (j.mediaTitleRetryAt || Infinity) <= Date.now()) &&
-      (j.mediaNeedsCleanup || !j.media || !j.mediaTitle || !samePath(j.media.root, this.root) || (j.subtitles?.status==="complete" && j.exportedSubtitleAt !== (j.subtitles.completedAt || 1))));
+      (j.mediaNeedsCleanup || !j.media || !j.mediaTitle || !samePath(j.media.root, this.root) || (j.subtitles?.status==="complete" && j.exportedSubtitleAt !== (j.subtitles.completedAt || 1))
+        || (j.mediaTitleProvisional && (j.mediaTitleRetryAt || 0) <= Date.now())));
     if(!job)return;
     this.active=job.key;job.organizing=true;
     let staged=null;
@@ -112,11 +113,17 @@ export class MediaFolder {
       let title;
       try {
         title = await this.seriesTitle(job);
-      } catch (error) {
-        job.mediaTitleRetryAt = Date.now() + 60000;
-        throw error;
+        delete job.mediaTitleRetryAt;
+        delete job.mediaTitleProvisional;
+      } catch {
+        // No English title yet (translator off, unreachable or unsure). Move the video into the
+        // media folder under its original title now, so nothing waits in the internal staging
+        // folder, and try the English title again in 10 minutes (it is renamed then).
+        const original = this.library.jobs.find(other => seriesMatch(job, other) && other.title)?.title || job.title || `Video ${job.id}`;
+        title = safeName(original);
+        job.mediaTitleProvisional = true;
+        job.mediaTitleRetryAt = Date.now() + 10 * 60000;
       }
-      delete job.mediaTitleRetryAt;
       const desired = this.target(job, title);
       const target = job.mediaNeedsCleanup && old ? old : desired;
       if (!samePath(input, target)) {
