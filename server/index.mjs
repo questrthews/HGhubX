@@ -287,6 +287,10 @@ async function handler(req, res) {
         }
         return json(res, 405, { error: "Method not allowed" });
       }
+      if (u.pathname === "/api/source-profiles" && req.method === "POST") {
+        const a = await body(req);
+        return json(res, 200, profiles.customize(a.id, { name: a.name, description: a.description }));
+      }
       if (u.pathname === "/api/sources") {
         if (req.method === "GET") {
           const snapshot = await sourceCatalog({ action: "sources" });

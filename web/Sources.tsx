@@ -4,6 +4,36 @@ import { englishSourceName } from "../src/shared/model/sourceProfiles";
 type Group = { id: string; name: string };
 type GroupState = { groups: Group[]; assignments: Record<string, string> };
 
+const GROUP_KEY = "hghubx-source-group";
+const rememberedGroup = () => { try { return localStorage.getItem(GROUP_KEY); } catch { return null; } };
+const rememberGroup = (id: string) => { try { localStorage.setItem(GROUP_KEY, id); } catch { /* private mode */ } };
+
+// Your own name and description for a source, replacing the generated ones.
+function SourceEditor({ source, onSaved, onError }: { source: any; onSaved: () => void; onError: (e: unknown) => void }) {
+  const [name, setName] = useState(source.customName || "");
+  const [description, setDescription] = useState(source.customDescription || "");
+  const [saving, setSaving] = useState(false);
+  const changed = name !== (source.customName || "") || description !== (source.customDescription || "");
+  async function save(next: { name: string; description: string }) {
+    setSaving(true);
+    try {
+      const response = await fetch("/api/source-profiles", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: source.id, ...next }) });
+      const result = await response.json();
+      if (!response.ok) throw Error(result.error || "Could not save the source description.");
+      setName(result.name || ""); setDescription(result.description || ""); onSaved();
+    } catch (error) { onError(error); } finally { setSaving(false); }
+  }
+  return <div className="source-editor">
+    <label>Name<input value={name} maxLength={80} placeholder={source.autoName || englishSourceName(source)} onChange={e => setName(e.target.value)} /></label>
+    <label>Description<textarea value={description} maxLength={400} rows={3} placeholder={source.autoSummary || "No description yet"} onChange={e => setDescription(e.target.value)} /></label>
+    <div className="toolbar">
+      <button disabled={saving || !changed} onClick={() => void save({ name, description })}>{saving ? "Saving…" : "Save"}</button>
+      {(source.customName || source.customDescription) && <button disabled={saving} onClick={() => void save({ name: "", description: "" })}>Use generated text</button>}
+    </div>
+  </div>;
+}
+
 const browserCatalogs = [
   { name: "Dramagas · PineDrama", url: "https://dramagas.com/en/platform/PineDrama" },
   { name: "Dramagas · Melolo", url: "https://dramagas.com/en/platform/Melolo" },
@@ -22,6 +52,7 @@ export default function Sources({ initial, onError, onManage }: {
   const [savingGroup, setSavingGroup] = useState(false);
   const [groupLoadError, setGroupLoadError] = useState("");
   const activeId = useRef(initial?.activeSourceId);
+  const refreshNow = useRef<() => Promise<void>>(async () => {});
   useEffect(() => {
     let alive = true;
     const refresh = async () => {
@@ -37,6 +68,7 @@ export default function Sources({ initial, onError, onManage }: {
         activeId.current = next.activeSourceId; setSnapshot(next);
       } catch { /* Keep the last source list if the host briefly disconnects. */ }
     };
+    refreshNow.current = refresh;
     void refresh(); const timer = setInterval(() => void refresh(), 6000);
     return () => { alive = false; clearInterval(timer); };
   }, []);
@@ -47,7 +79,10 @@ export default function Sources({ initial, onError, onManage }: {
     fetch("/api/source-groups").then(async response => {
       if (!response.ok) throw Error("Could not load source groups.");
       const next = await response.json();
-      if (alive) setOrganization(next);
+      if (!alive) return;
+      setOrganization(next);
+      // First time: open on the group the active source is in.
+      if (rememberedGroup() === null && activeId.current) setGroupId(next.assignments?.[activeId.current] || "");
     }).catch(error => { if (alive) setGroupLoadError(error.message); });
     return () => { alive = false; };
   }, [open]);
@@ -104,7 +139,7 @@ export default function Sources({ initial, onError, onManage }: {
       <div><span className="muted">Source</span><strong>{active ? englishSourceName(active) : "No source selected"}</strong>
         {active?.summary && <small>{active.summary}</small>}</div>
       <button aria-expanded={open} aria-controls="source-picker" onClick={() => {
-        if (!open) { setGroupId(""); setOrganizing(false); setQuery(""); }
+        if (!open) { setGroupId(rememberedGroup() ?? ""); setOrganizing(false); setQuery(""); }
         setOpen(!open);
       }}>Change source <span aria-hidden>▾</span></button>
     </div>
@@ -114,10 +149,10 @@ export default function Sources({ initial, onError, onManage }: {
       {!organization && (groupLoadError ? <p role="alert">{groupLoadError} Close and reopen the picker to retry.</p> : <p role="status">Loading source groups…</p>)}
       {organization && <>
         <div className="toolbar">
-          <button aria-pressed={!organizing && !selectedGroupId} onClick={() => { setOrganizing(false); setGroupId(""); }}>Regular sources</button>
+          <button aria-pressed={!organizing && !selectedGroupId} onClick={() => { setOrganizing(false); setGroupId(""); rememberGroup(""); }}>Regular sources</button>
           {organization.groups.map(item => <button key={item.id} aria-pressed={!organizing && selectedGroupId === item.id}
-            onClick={() => { setOrganizing(false); setGroupId(item.id); }}>{item.name}</button>)}
-          <button aria-pressed={organizing} onClick={() => setOrganizing(!organizing)}>Organize groups</button>
+            onClick={() => { setOrganizing(false); setGroupId(item.id); rememberGroup(item.id); }}>{item.name}</button>)}
+          <button aria-pressed={organizing} onClick={() => setOrganizing(!organizing)}>Edit sources and groups</button>
         </div>
         {organizing && <div className="toolbar">
           <form className="toolbar" onSubmit={async event => {
@@ -147,6 +182,8 @@ export default function Sources({ initial, onError, onManage }: {
       <div className="source-grid">{organization && filtered.map((source: any) => organizing
         ? <div className="source-card" key={source.id}>
             <strong>{englishSourceName(source)}</strong>
+            {source.name !== englishSourceName(source) && <span className="source-original">{source.name}</span>}
+            <SourceEditor source={source} onError={onError} onSaved={() => void refreshNow.current()} />
             <label>Group for {englishSourceName(source)}
               <select value={organization.assignments[source.id] || ""} disabled={savingGroup}
                 onChange={event => void updateGroup({ action: "assign", sourceId: source.id, groupId: event.target.value })}>

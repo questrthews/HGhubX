@@ -404,3 +404,11 @@ textarea { display: block; box-sizing: border-box; width: 100%; min-height: 6rem
 .tiklock-panel { margin-top: 2rem; padding: 0.75rem 1rem; border: 1px solid rgba(255,255,255,0.12); border-radius: 12px; }
 .tiklock-panel summary { cursor: pointer; font-weight: 600; }
 .tiklock-panel .toolbar input { flex: 1 1 18rem; }
+
+nav.subnav { position: static; padding: 0 28px 10px; gap: 6px; background: transparent; }
+nav.subnav button { font-size: 14px; padding: 7px 12px; background: transparent; border: 1px solid rgba(255,255,255,0.12); }
+nav.subnav .active { background: #1d3a3a; border-color: #2f6b68; }
+
+.source-editor { display: grid; gap: 6px; margin: 6px 0; }
+.source-editor label { display: grid; gap: 3px; font-size: 13px; }
+.source-editor textarea { font: inherit; resize: vertical; }

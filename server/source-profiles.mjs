@@ -29,6 +29,21 @@ export class SourceProfiles {
     this.names = new Map(); this.checking = new Set(); this.queue = [];
     this.tail = Promise.resolve(); this.running = false;
     try { this.records = JSON.parse(fs.readFileSync(this.file, "utf8")); } catch { this.records = {}; }
+    // Your own names and descriptions. Kept apart from the generated records so a source
+    // update or a fresh catalog check never overwrites them.
+    this.customFile = path.join(dir, "source-custom.json");
+    try { this.custom = JSON.parse(fs.readFileSync(this.customFile, "utf8")) || {}; } catch { this.custom = {}; }
+  }
+  customize(id, { name, description } = {}) {
+    if (typeof id !== "string" || !id || id.length > 200) throw Error("Choose a source.");
+    const entry = { ...(this.custom[id] || {}) };
+    const clean = (value, max) => String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
+    if (name !== undefined) { const v = clean(name, 80); if (v) entry.name = v; else delete entry.name; }
+    if (description !== undefined) { const v = clean(description, 400); if (v) entry.description = v; else delete entry.description; }
+    if (Object.keys(entry).length) this.custom[id] = entry; else delete this.custom[id];
+    fs.writeFileSync(this.customFile + ".tmp", JSON.stringify(this.custom, null, 1));
+    fs.renameSync(this.customFile + ".tmp", this.customFile);
+    return this.custom[id] || {};
   }
   save() {
     fs.writeFileSync(this.file + ".tmp", JSON.stringify(this.records));
@@ -55,7 +70,10 @@ export class SourceProfiles {
     return { ...snapshot, sources: snapshot.sources.map(source => {
       const record = this.record(source);
       const fallback = pinyin(source.name.replace(/资源/g, " Videos ").replace(/影视/g, " Video "), { toneType: "none" });
-      return { ...source, ...record, englishName: record.englishName || fallback };
+      const custom = this.custom[source.id] || {};
+      return { ...source, ...record, autoSummary: record.summary, autoName: record.englishName || fallback,
+        summary: custom.description || record.summary, englishName: custom.name || record.englishName || fallback,
+        customName: custom.name || "", customDescription: custom.description || "" };
     }) };
   }
   inspectMissing(snapshot) {

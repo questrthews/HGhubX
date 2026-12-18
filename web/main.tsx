@@ -769,32 +769,47 @@ function App() {
           </a>
           <span className="muted">Private library</span>
         </header>
-        <nav>
-          {[
-            ["library", "Library"],
-            ["browse", "Browse"],
-            ["favorites", "Favorites"],
-            ["history", "Continue watching"],
-            ["queue", queue.length ? `Queue (${queue.length})` : "Queue"],
-            ["subtitles", subtitlePending ? "Subtitles (" + subtitlePending + ")" : "Subtitles"],
-            ["downloads", "Downloads"],
-            ["settings", "Settings"],
-          ].map(([k, label]) => (
-            <button
-              className={tab === k ? "active" : ""}
-              aria-current={tab === k ? "page" : undefined}
-              key={k}
-              onClick={() => {
-                setTab(k);
-                setDetail(null);
-                setOffline(null);
-                setPage(1);
-              }}
-            >
-              {label}
-            </button>
-          ))}
-        </nav>
+        {(() => {
+          // Four main sections; Browse and Downloads each have their own sub-views.
+          const go = (k: string) => { setTab(k); setDetail(null); setOffline(null); setPage(1); };
+          const pending = queue.length + subtitlePending;
+          const groups: { key: string; label: string; views: [string, string][] }[] = [
+            { key: "library", label: "Library", views: [["library", "Library"]] },
+            { key: "browse", label: "Browse", views: [["browse", "Discover"], ["favorites", "Favorites"], ["history", "Continue watching"]] },
+            { key: "downloads", label: pending ? `Downloads (${pending})` : "Downloads", views: [
+              ["queue", queue.length ? `Downloading (${queue.length})` : "Downloading"],
+              ["subtitles", subtitlePending ? `Subtitles (${subtitlePending})` : "Subtitles"],
+              ["downloads", "Finished"],
+            ] },
+            { key: "settings", label: "Settings", views: [["settings", "Settings"]] },
+          ];
+          const current = groups.find((g) => g.views.some(([k]) => k === tab)) || groups[1];
+          return (
+            <>
+              <nav>
+                {groups.map((g) => (
+                  <button
+                    key={g.key}
+                    className={g === current ? "active" : ""}
+                    aria-current={g === current ? "page" : undefined}
+                    onClick={() => go(g === current ? tab : g.key === "downloads" ? (queue.length ? "queue" : subtitlePending ? "subtitles" : "downloads") : g.views[0][0])}
+                  >
+                    {g.label}
+                  </button>
+                ))}
+              </nav>
+              {current.views.length > 1 && (
+                <nav className="subnav" aria-label={`${current.label} views`}>
+                  {current.views.map(([k, label]) => (
+                    <button key={k} className={tab === k ? "active" : ""} aria-current={tab === k ? "page" : undefined} onClick={() => go(k)}>
+                      {label}
+                    </button>
+                  ))}
+                </nav>
+              )}
+            </>
+          );
+        })()}
         <Sources initial={status.sources} onError={tell} onManage={() => { setTab("settings"); setDetail(null); setOffline(null); }} />
         {error && (
           <div role="alert" className="error">
