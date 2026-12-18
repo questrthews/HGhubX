@@ -70,3 +70,13 @@ Claude (working from a cloud workspace with write access to `E:\Scripts\HBHubX`,
 - **Offline Library:** new **Library** tab (`web/Library.tsx`, `server/library-view.mjs`, `GET /api/library`, `GET /api/thumbs/<key>.jpg`). It groups every completed download from every source into series (English folder title when organized), generates poster frames with FFmpeg into `downloads/thumbs/`, and opens a full-screen vertical swipe feed with auto-next, resume, English subtitles and a shuffle feed. It needs no active source and opens first when no source is selected and downloads exist. Jobs now record `completed` and `watchedAt` timestamps.
 - **Checks run in the cloud workspace (Linux, Node 22, Chrome):** `npm run web:build`, `npm run test:web` (18 pass, including new `server/glossary.test.mjs` and `server/library-view.test.mjs`), `npm run test:web:browser` (2 pass; one test now clicks Browse because the Library opens first). Not verified on Windows, the native app, Ollama, or iPad Safari.
 - **To use it on this PC:** run `npm run web:build`, then restart `start-web.cmd` (backend changed).
+
+### Claude, December 18, 2026 (afternoon): categories on the server
+
+- Jerry saw Chinese categories on "Extraordinary Resources". Two causes: `dist-web` had not been rebuilt since Dec 15, and that source uses MacCMS movie and TV categories (动作片, 国产剧, 韩国剧...) that weren't in the glossary.
+- Category names are now translated on the server for every source: `server/category-labels.mjs`.
+  - Order: glossary (`catalog-glossary.json`, now about 270 entries), then region plus kind composition (韩国剧 → Korean dramas, 悬疑片 → Mystery), then the translation provider.
+  - Provider results are saved in `<data>/category-labels.json`, so each label is translated once and works afterwards even with the provider off. Failed lookups retry after 10 minutes.
+  - Adds `labelEn` to `/api/status` source channels, `/api/sources`, and `/api/catalog` with action `categories`. The web category select uses `labelEn` first.
+- `dist-web` was rebuilt and copied, so only a restart of `start-web.cmd` is needed.
+- Branch `claude/household-polish` on the fork has this as commit "translate categories on the server".
