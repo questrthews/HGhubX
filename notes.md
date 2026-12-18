@@ -138,3 +138,7 @@ Claude (working from a cloud workspace with write access to `E:\Scripts\HBHubX`,
   - Bulk move: tick several sources (or the select-all box), choose a group, then "Move selected". This uses the new `assignMany` action in `server/web-source-groups.mjs` (`{action:"assignMany", sourceIds, groupId}`).
 - Layout note: `.organizer-groups` needs `grid-template-columns: minmax(0,1fr)`, or the new-group input widens the column. `.source-picker .toolbar input` stretches checkboxes, so the organizer overrides it.
 - I merged this with the other thread's `server/index.mjs` (the MacCMS categories) instead of overwriting it.
+
+### Claude, December 18, 2026: endless scrolling
+
+- Discover, Favorites and Continue watching load the next page when you get near the bottom. An IntersectionObserver on the `.pagination` row calls `loadMore()`, which sets `appendRef` and bumps `page`. The list effect adds the new page to the end (skipping duplicate ids) instead of replacing it. Any other change (tab, search, category, order) still goes back to page 1 and replaces the list. A "Load more" button stays as a fallback, and the end of the list says "That's everything (N shown)". Discover's per-page Order menu now sorts everything that's been loaded.

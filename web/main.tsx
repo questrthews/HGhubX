@@ -316,6 +316,7 @@ function App() {
   const [tab, setTab] = useState("browse"),
     [videos, setVideos] = useState<Video[]>([]),
     [loading, setLoading] = useState(false),
+    [loadingMore, setLoadingMore] = useState(false),
     [page, setPage] = useState(1),
     [pages, setPages] = useState(1),
     [query, setQuery] = useState(""),
@@ -340,6 +341,25 @@ function App() {
     [jobs, setJobs] = useState<Job[]>([]),
     [offline, setOffline] = useState<Job | null>(null),
     [selection, setSelection] = useState<number[]>([]);
+  // Endless scrolling for Discover, Favorites and Continue watching.
+  const appendRef = useRef(false), moreRef = useRef<HTMLDivElement | null>(null);
+  const loadMore = () => {
+    if (loading || loadingMore || page >= pages) return;
+    appendRef.current = true;
+    setPage((p) => p + 1);
+  };
+  const loadMoreRef = useRef(loadMore);
+  loadMoreRef.current = loadMore;
+  useEffect(() => {
+    const el = moreRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    // A fresh observer reports right away, so a short page that leaves the end in view keeps filling.
+    const io = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) loadMoreRef.current();
+    }, { rootMargin: "800px 0px" });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [loading, loadingMore, tab, detail, videos.length, pages]);
   const queue = jobs.filter(job => job.status === "downloading" || job.status === "converting")
     .concat(jobs.filter(job => job.status === "queued"));
   const interrupted = jobs.filter(job => job.status === "failed" || job.status === "cancelled").reverse();
@@ -412,7 +432,12 @@ function App() {
   useEffect(() => {
     if (!ready) return;
     let alive = true;
-    setLoading(true);
+    // Endless scrolling: when the next page was asked for by scrolling, add it to what is
+    // already shown instead of replacing it. Any other change (tab, search, filter) starts over at page 1.
+    const append = appendRef.current && page > 1;
+    appendRef.current = false;
+    if (append) setLoadingMore(true);
+    else setLoading(true);
     setError("");
     (async () => {
       let r;
@@ -461,12 +486,16 @@ function App() {
         );
       else return;
       if (alive) {
-        setVideos(
-          (r.items || r.videos || []).map((v: Video) => ({
-            ...v,
-            id: v.id || v.video_id,
-          })),
-        );
+        const next = (r.items || r.videos || []).map((v: Video) => ({
+          ...v,
+          id: v.id || v.video_id,
+        }));
+        if (append)
+          setVideos((prev) => {
+            const seen = new Set(prev.map((v) => v.id));
+            return [...prev, ...next.filter((v: Video) => !seen.has(v.id))];
+          });
+        else setVideos(next);
         setPages(r.pagination?.pages || 1);
       }
     })()
@@ -474,7 +503,10 @@ function App() {
         if (alive) tell(e);
       })
       .finally(() => {
-        if (alive) setLoading(false);
+        if (alive) {
+          setLoading(false);
+          setLoadingMore(false);
+        }
       });
     return () => {
       alive = false;
@@ -1218,22 +1250,14 @@ function App() {
                       No videos here. Try another search or change your filters.
                     </p>
                   )}
-                  <div className="toolbar pagination">
-                    <button
-                      disabled={page <= 1}
-                      onClick={() => setPage(page - 1)}
-                    >
-                      Previous
-                    </button>
-                    <span>
-                      Page {page} of {pages}
-                    </span>
-                    <button
-                      disabled={page >= pages}
-                      onClick={() => setPage(page + 1)}
-                    >
-                      Next
-                    </button>
+                  <div className="toolbar pagination" ref={moreRef}>
+                    {page < pages ? (
+                      <button disabled={loadingMore} onClick={loadMore}>
+                        {loadingMore ? "Loading more…" : "Load more"}
+                      </button>
+                    ) : (
+                      videos.length > 0 && <span className="muted">That's everything ({videos.length} shown).</span>
+                    )}
                   </div>
                 </>
               )}
