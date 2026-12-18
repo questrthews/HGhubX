@@ -92,3 +92,10 @@ Claude (working from a cloud workspace with write access to `E:\Scripts\HBHubX`,
 - Config lives in `<data>/tiklock.json`. API: GET/POST `/api/tiklock` (`{archive}`, `{copyAcrossDrives}`, `{action:"export"}`). It re-exports by itself in the 2-second tick whenever finished downloads change.
 - UI: a "Show these in TikLock" panel at the bottom of the Library tab.
 - Verified in the container against TikLock's real `lib/extensions.js` `extensionItems()`: groups, titles, order and hard links all came through. Not yet run on Windows.
+
+### Claude, December 18, 2026: nothing on C:
+
+- Jerry's media folder is `E:\HgHubX`, but `HGHUB_DATA` (`runtime.local\settings.cmd`) was `C:\Users\quest\HGhubX-Library`. Downloads land in `<data>\downloads` first and only move to the media folder once an English series title is found. If the translator is off, unreachable or unsure, they stayed on C: indefinitely, which broke TikLock hard links.
+- `media-folder.mjs`: if the English title isn't available, the video now moves right away under its original title (`mediaTitleProvisional`). It retries the English title every 10 minutes and renames when it gets one.
+- `move-data-folder.cmd <new folder>` (`scripts/move-data-folder.mjs`) copies the whole data folder (state, staging, thumbnails, subtitle work, translation cache), checks every file's size, then rewrites `HGHUB_DATA` in `runtime.local\settings.cmd`. It refuses to run while HGhubX is running. The old folder is left for Jerry to delete.
+- TikLock export now also re-links when a video's media path changes.
