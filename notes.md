@@ -99,3 +99,8 @@ Claude (working from a cloud workspace with write access to `E:\Scripts\HBHubX`,
 - `media-folder.mjs`: if the English title isn't available, the video now moves right away under its original title (`mediaTitleProvisional`). It retries the English title every 10 minutes and renames when it gets one.
 - `move-data-folder.cmd <new folder>` (`scripts/move-data-folder.mjs`) copies the whole data folder (state, staging, thumbnails, subtitle work, translation cache), checks every file's size, then rewrites `HGHUB_DATA` in `runtime.local\settings.cmd`. It refuses to run while HGhubX is running. The old folder is left for Jerry to delete.
 - TikLock export now also re-links when a video's media path changes.
+
+### Claude, December 18, 2026: no fixed storage cap
+
+- Jerry: "the limit should be the drive". `Library` now has no quota by default (`HGHUB_QUOTA_GB` still sets one if wanted). `room()` checks free space on every drive HGhubX writes to: the staging folder and the media folder (`storageDirs`). Downloads pause below `HGHUB_MIN_FREE_GB` free (default 2 GB) and the error names the drive.
+- `/api/status` returns `drives` (root, freeGB, totalGB), `quotaGB` (null when there is no cap) and `minFreeGB`. Settings → Storage shows free space per drive.
