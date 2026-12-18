@@ -80,3 +80,15 @@ Claude (working from a cloud workspace with write access to `E:\Scripts\HBHubX`,
   - Adds `labelEn` to `/api/status` source channels, `/api/sources`, and `/api/catalog` with action `categories`. The web category select uses `labelEn` first.
 - `dist-web` was rebuilt and copied, so only a restart of `start-web.cmd` is needed.
 - Branch `claude/household-polish` on the fork has this as commit "translate categories on the server".
+
+### Claude, December 18, 2026: TikLock extension
+
+- Jerry approved HGhubX writing into his TikLock archive (`E:\Tiktok\Tiktok`).
+- `server/tiklock-export.mjs` publishes finished downloads as a TikLock extension at `<archive>/data/Extensions/hghubx/`. It writes `index.json` in TikLock's `TikLock-Extension` v1 format, with one watch group per series, and `files/<sha1>.mp4` as hard links, so there is no second copy. It only writes inside that folder.
+  - Episodes are ordered through `savedAt`, 1 ms apart, because TikLock sorts a group by that value.
+  - Chinese show names use the translator's `plex-title-v1` mode when a provider is configured.
+  - Episodes deleted in HGhubX are removed from the extension on the next export.
+  - If the media folder and the archive are on different drives, files are skipped with a message, unless "copy files" is turned on.
+- Config lives in `<data>/tiklock.json`. API: GET/POST `/api/tiklock` (`{archive}`, `{copyAcrossDrives}`, `{action:"export"}`). It re-exports by itself in the 2-second tick whenever finished downloads change.
+- UI: a "Show these in TikLock" panel at the bottom of the Library tab.
+- Verified in the container against TikLock's real `lib/extensions.js` `extensionItems()`: groups, titles, order and hard links all came through. Not yet run on Windows.
