@@ -46,6 +46,17 @@ export class WebSourceGroups {
         state.assignments = Object.fromEntries(assignments);
         break;
       }
+      case "assignMany": {
+        // Move several sources at once (the organizer's "move selected" action).
+        const ids = Array.isArray(input.sourceIds) ? input.sourceIds.filter(id => typeof id === "string").slice(0, 500) : [];
+        if (!ids.length) throw Error("Choose at least one source.");
+        if (ids.some(id => !sources.some(source => source.id === id))) throw Error("Source not found.");
+        if (groupId !== "" && !group) throw Error("Source group not found.");
+        const assignments = new Map(Object.entries(state.assignments));
+        for (const id of ids) group ? assignments.set(id, group.id) : assignments.delete(id);
+        state.assignments = Object.fromEntries(assignments);
+        break;
+      }
       case "delete":
         if (!group) throw Error("Source group not found.");
         if (Object.values(state.assignments).includes(group.id))

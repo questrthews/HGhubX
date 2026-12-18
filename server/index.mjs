@@ -17,6 +17,7 @@ import { Subtitles } from "./subtitles.mjs";
 import { Batches } from "./batches.mjs";
 import { CatalogTags } from "./catalog-tags.mjs";
 import { SourceProfiles } from "./source-profiles.mjs";
+import { MaccmsCategories } from "./maccms-categories.mjs";
 import { WebSourceGroups } from "./web-source-groups.mjs";
 import { seriesList, thumbnail } from "./library-view.mjs";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -65,7 +66,7 @@ const defaults = {
 let state = { ...defaults };
 let scopeId = "legacy";
 async function syncScope() {
-  const sources = profiles.decorate(await sourceCatalog({ action: "sources" }));
+  const sources = profiles.decorate(maccmsCategories.decorate(await sourceCatalog({ action: "sources" })));
   const id = sources.activeSourceId || "no-source";
   if (id !== scopeId) {
     scopeId = id;
@@ -80,6 +81,7 @@ try {
 } catch {}
 const translator = new Translator(dir);
 const categoryLabels = new CategoryLabels(dir, translator);
+const maccmsCategories = new MaccmsCategories(dir);
 const profiles = new SourceProfiles(dir, translator, id => sourceCatalog({ action: "sourceOverview", id }));
 const library = new Library(path.join(dir, "downloads"), {
   quotaGB: Number(process.env.HGHUB_QUOTA_GB || 0),
@@ -282,7 +284,7 @@ async function handler(req, res) {
         if (req.method === "GET") return json(res, 200, webSourceGroups.read());
         if (req.method === "POST") {
           const a = await body(req);
-          const sources = a.action === "assign" ? (await sourceCatalog({ action: "sources" })).sources : [];
+          const sources = ["assign", "assignMany"].includes(a.action) ? (await sourceCatalog({ action: "sources" })).sources : [];
           return json(res, 200, webSourceGroups.update(a, sources));
         }
         return json(res, 405, { error: "Method not allowed" });
@@ -293,7 +295,7 @@ async function handler(req, res) {
       }
       if (u.pathname === "/api/sources") {
         if (req.method === "GET") {
-          const snapshot = await sourceCatalog({ action: "sources" });
+          const snapshot = maccmsCategories.decorate(await sourceCatalog({ action: "sources" }));
           profiles.inspectMissing(snapshot);
           return json(res, 200, await categoryLabels.decorateSources(profiles.decorate(snapshot)));
         }
