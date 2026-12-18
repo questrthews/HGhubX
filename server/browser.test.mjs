@@ -353,6 +353,9 @@ test("password-free local edition opens, plays and saves through the real offlin
       return route.fulfill({ body: bytes, contentType: "video/mp2t" });
     });
     await streamPage.goto(base);
+    // With downloads and no active source, the app opens the offline Library first.
+    await streamPage.getByRole("heading", { name: "Library" }).waitFor();
+    await streamPage.getByRole("button", { name: "Browse", exact: true }).click();
     await streamPage.getByRole("button", { name: /Stream test fixture.*3 episodes/ }).click();
     await streamPage.locator("video").waitFor();
     assert.deepEqual(playCalls, [1]); // Nothing is prepared merely by opening details.

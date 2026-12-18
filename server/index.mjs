@@ -16,6 +16,7 @@ import { Batches } from "./batches.mjs";
 import { CatalogTags } from "./catalog-tags.mjs";
 import { SourceProfiles } from "./source-profiles.mjs";
 import { WebSourceGroups } from "./web-source-groups.mjs";
+import { seriesList, thumbnail } from "./library-view.mjs";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const dir = path.resolve(
   process.env.HGHUB_DATA || path.join(os.homedir(), "HGhubX-Library"),
@@ -146,12 +147,12 @@ async function catalog(a) {
   if (!sources.activeSourceId) throw Error("Import and activate a source in Settings or the Windows app.");
   return sourceCatalog({ ...a, sourceId: sources.activeSourceId });
 }
-async function serveFile(req, res, file, type) {
+async function serveFile(req, res, file, type, cache = "private, no-store") {
   const st = fs.statSync(file);
   const range = req.headers.range;
   res.setHeader("Content-Type", type);
   res.setHeader("Accept-Ranges", "bytes");
-  res.setHeader("Cache-Control", "private, no-store");
+  res.setHeader("Cache-Control", cache);
   if (range) {
     const m = /^bytes=(\d*)-(\d*)$/.exec(range);
     let start, end;
@@ -421,6 +422,15 @@ async function handler(req, res) {
         }
         if (req.method === "GET") return json(res, 200, library.jobs);
       }
+      if (u.pathname === "/api/library" && req.method === "GET")
+        return json(res, 200, { series: seriesList(library.jobs) });
+      const thumb = /^\/api\/thumbs\/([a-f0-9-]+)\.jpg$/.exec(u.pathname);
+      if (thumb && ["GET", "HEAD"].includes(req.method)) {
+        const j = library.jobs.find((x) => x.key === thumb[1] && x.status === "complete");
+        if (!j) return json(res, 404, { error: "Download not found" });
+        const file = await thumbnail(library, j);
+        return serveFile(req, res, file, "image/jpeg", "private, max-age=86400");
+      }
       const job = /^\/api\/downloads\/([a-f0-9-]+)(\/(?:cancel|progress))?$/.exec(
         u.pathname,
       );
@@ -430,7 +440,7 @@ async function handler(req, res) {
           const j = library.jobs.find(j => j.key === job[1]);
           if (!j || j.status !== "complete") throw Error("Download not found");
           if (!Number.isFinite(a.position) || a.position < 0 || !Number.isFinite(a.duration) || a.duration < 0) throw Error("Invalid playback position");
-          j.position = a.position; j.duration = a.duration; library.save();
+          j.position = a.position; j.duration = a.duration; j.watchedAt = Date.now(); library.save();
         } else if (job[2] === "/cancel" && req.method === "POST") library.cancel(job[1]);
         else if (!job[2] && req.method === "DELETE") { if(subtitles.active === job[1] || mediaFolder.active === job[1]) throw Error("Wait for subtitle or media organization before deleting this file."); library.remove(job[1]); }
         else return json(res, 405, { error: "Method not allowed" });

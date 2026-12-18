@@ -129,6 +129,7 @@ export class Library {
     if(media)for(const file of [media,media.slice(0,-4)+".eng.srt",media.slice(0,-4)+".eng.vtt"])if(fs.existsSync(file))fs.unlinkSync(file);
     this.jobs = this.jobs.filter((j) => j.key !== key);
     fs.rmSync(path.join(this.dir, key), { recursive: true, force: true });
+    fs.rmSync(path.join(this.dir, "thumbs", `${key}.jpg`), { force: true });
     this.save();
   }
   async pump(getPlayback) {
@@ -330,6 +331,7 @@ export class Library {
       for (const f of fs.readdirSync(dir))
         if (f !== "video.mp4") fs.rmSync(path.join(dir, f));
       j.status = "complete";
+      j.completed = Date.now();
       j.progress = 100;
       j.bytes = fs.statSync(path.join(dir, "video.mp4")).size;
     } catch (e) {

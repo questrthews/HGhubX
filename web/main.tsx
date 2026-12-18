@@ -10,6 +10,7 @@ import Player from "./Player";
 import Sources from "./Sources";
 import { englishSourceName } from "../src/shared/model/sourceProfiles";
 import { glossaryTranslate } from "./glossary";
+import Library from "./Library";
 import { PlaybackSources, sourceFor } from "./playback";
 import "./style.css";
 type Video = {
@@ -367,6 +368,11 @@ function App() {
       api<Shared>("/api/state"),
     ]);
     sourceScope = s.sources?.activeSourceId || "no-source";
+    // With no source to browse, open the offline library instead of an empty catalog.
+    if (!s.sources?.activeSourceId)
+      api<{ series: unknown[] }>("/api/library")
+        .then((l) => { if (l.series?.length) setTab((current) => (current === "browse" ? "library" : current)); })
+        .catch(() => {});
     const activeSource = s.sources?.sources?.find((source: any) => source.active);
     if (activeSource?.capabilities?.catalog?.categories) {
       try { const categories = await catalog("categories"); s.categories = categories.items || []; } catch {}
@@ -765,6 +771,7 @@ function App() {
         </header>
         <nav>
           {[
+            ["library", "Library"],
             ["browse", "Browse"],
             ["favorites", "Favorites"],
             ["history", "Continue watching"],
@@ -1243,6 +1250,7 @@ function App() {
               })}
             </>
           )}
+          {tab === "library" && <Library Title={Text} onError={tell} />}
           {tab === "downloads" && (
             <>
               <h1>Downloads</h1>

@@ -58,7 +58,7 @@
     "web:build": "tsc -p tsconfig.web.json && vite build --config vite.web.config.ts",
     "web:start": "node server/index.mjs",
     "english:start": "node scripts/start-english.mjs",
-    "test:web": "node --test server/glossary.test.mjs server/translation.test.mjs server/network.test.mjs server/download.test.mjs server/security.test.mjs server/playback-cache.test.mjs",
+    "test:web": "node --test server/glossary.test.mjs server/library-view.test.mjs server/translation.test.mjs server/network.test.mjs server/download.test.mjs server/security.test.mjs server/playback-cache.test.mjs",
     "test:web:browser": "node --test server/browser.test.mjs"
   },
   "dependencies": {
