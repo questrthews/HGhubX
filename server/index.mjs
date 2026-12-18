@@ -82,8 +82,9 @@ const translator = new Translator(dir);
 const categoryLabels = new CategoryLabels(dir, translator);
 const profiles = new SourceProfiles(dir, translator, id => sourceCatalog({ action: "sourceOverview", id }));
 const library = new Library(path.join(dir, "downloads"), {
-  quotaGB: Number(process.env.HGHUB_QUOTA_GB || 20),
-  minFreeGB: 1,
+  quotaGB: Number(process.env.HGHUB_QUOTA_GB || 0),
+  minFreeGB: Number(process.env.HGHUB_MIN_FREE_GB || 2),
+  storageDirs: () => { try { return [mediaFolder.root]; } catch { return []; } },
   ffmpeg: process.env.HGHUB_FFMPEG || "ffmpeg",
   ffprobe: process.env.HGHUB_FFPROBE || "ffprobe",
   fetchResource: resource,
@@ -250,7 +251,9 @@ async function handler(req, res) {
           translation: translator.status(),
           requirePassword,
           storage: mediaFolder.settings(),
-          quotaGB: library.quota / 1024 ** 3,
+          quotaGB: library.quota === Infinity ? null : library.quota / 1024 ** 3,
+          minFreeGB: library.minFree / 1024 ** 3,
+          drives: library.drives().map(d => ({ root: d.root, freeGB: d.free / 1024 ** 3, totalGB: d.total / 1024 ** 3 })),
           used: library.used(),
           user: upstreamUser,
           sources: await categoryLabels.decorateSources(await syncScope().catch(e => ({ sources: [], activeSourceId: null, unavailable: e.message }))),

@@ -1394,8 +1394,10 @@ function App() {
               <section>
                 <h2>Storage</h2>
                 <p>
-                  {size(jobs.reduce((n, j) => n + j.bytes, 0))} recorded ·{" "}
-                  {status.quotaGB} GB limit · 1 GB minimum free space
+                  {size(jobs.reduce((n, j) => n + j.bytes, 0))} downloaded
+                  {(status.drives || []).map((d: { root: string; freeGB: number; totalGB: number }) => ` · ${d.freeGB.toFixed(0)} GB free on ${d.root.replace(/[\\/]$/, "")}`).join("")}
+                  {status.quotaGB ? ` · ${status.quotaGB} GB limit` : ""}
+                  {" · downloads pause when a drive has less than "}{status.minFreeGB ?? 2}{" GB free"}
                 </p>
                 <StorageSettings />
               </section>

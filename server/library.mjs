@@ -9,8 +9,9 @@ export class Library {
   constructor(
     dir,
     {
-      quotaGB = 20,
+      quotaGB = Infinity,
       minFreeGB = 1,
+      storageDirs = () => [],
       ffmpeg = "ffmpeg",
       ffprobe = "ffprobe",
       fetchResource = request,
@@ -21,7 +22,9 @@ export class Library {
     this.dir = dir;
     fs.mkdirSync(dir, { recursive: true });
     this.file = path.join(dir, "library.json");
-    this.quota = quotaGB * 1024 ** 3;
+    // No fixed cap by default: the drive's free space is the limit. HGHUB_QUOTA_GB can still set one.
+    this.quota = Number.isFinite(quotaGB) && quotaGB > 0 ? quotaGB * 1024 ** 3 : Infinity;
+    this.storageDirs = storageDirs;
     this.minFree = minFreeGB * 1024 ** 3;
     this.ffmpeg = ffmpeg;
     this.ffprobe = ffprobe;
@@ -61,13 +64,24 @@ export class Library {
     }
     return n;
   }
+  // Free space on every drive HGhubX writes to: the staging folder and the media folder.
+  drives() {
+    const seen = new Map();
+    for (const dir of [this.dir, ...this.storageDirs()].filter(Boolean)) {
+      try {
+        const s = fs.statfsSync(dir);
+        const root = path.parse(path.resolve(dir)).root.toUpperCase();
+        if (!seen.has(root)) seen.set(root, { path: dir, root, free: s.bavail * s.bsize, total: s.blocks * s.bsize });
+      } catch {}
+    }
+    return [...seen.values()];
+  }
   room(extra = 0) {
-    const s = fs.statfsSync(this.dir);
-    if (
-      this.used() + extra > this.quota ||
-      s.bavail * s.bsize - extra < this.minFree
-    )
-      throw Error("Download storage limit or minimum free space reached");
+    if (this.quota !== Infinity && this.used() + extra > this.quota)
+      throw Error(`Download storage limit reached (${Math.round(this.quota / 1024 ** 3)} GB, set by HGHUB_QUOTA_GB)`);
+    for (const drive of this.drives())
+      if (drive.free - extra < this.minFree)
+        throw Error(`Drive ${drive.root} is almost full (less than ${Math.round(this.minFree / 1024 ** 3)} GB free). Free up space to continue downloading.`);
   }
   add({ id, ep, title, quality = "auto", convertToHevc = false, sourceId = "legacy", redownload = false }) {
     if (
