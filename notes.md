@@ -111,3 +111,8 @@ Claude (working from a cloud workspace with write access to `E:\Scripts\HBHubX`,
 - Direction from Jerry: HGhubX's player isn't a priority, because TikLock handles playback of downloads.
 - Source picker (`web/Sources.tsx`) remembers the last group in localStorage (`hghubx-source-group`). The first time, it opens on the active source's group.
 - "Edit sources and groups" lets you set your own name and description per source. These are saved in `<data>/source-custom.json` (`SourceProfiles.customize`, POST `/api/source-profiles`) and override the generated `englishName`/`summary`. Decorated sources also carry `autoName`, `autoSummary`, `customName` and `customDescription`. "Use generated text" clears them.
+
+### Claude, December 18, 2026: sorting
+
+- Library has a sort menu (recently watched or added, recently downloaded, recently watched, title A–Z, most episodes, most left to watch, largest on disk) and a filter menu (all, not started, in progress, finished, missing subtitles). The choices are remembered per browser in localStorage.
+- Browse has an Order menu. Favorites and Continue watching sort the whole list before paging (recently or oldest saved, recently watched). Discover sorts each loaded page: not watched first, most or fewest episodes, or original title (pinyin). Upstream Latest and Popular stay the source's own orders. A real cross-page sort for Discover would need all pages fetched, so that's a candidate for later together with infinite scroll.
