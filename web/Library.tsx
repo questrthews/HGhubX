@@ -13,6 +13,28 @@ export type Series = {
   nextKey: string | null; thumbKey: string | null;
 };
 type FeedItem = { series: Series; episode: Episode };
+
+const SORTS: Record<string, [string, (a: Series, b: Series) => number]> = {
+  recent: ["Recently watched or added", (a, b) => Math.max(b.lastWatched, b.added) - Math.max(a.lastWatched, a.added)],
+  added: ["Recently downloaded", (a, b) => b.added - a.added],
+  watched: ["Recently watched", (a, b) => b.lastWatched - a.lastWatched || b.added - a.added],
+  title: ["Title A–Z", (a, b) => (a.englishTitle || a.title).localeCompare(b.englishTitle || b.title, "en", { sensitivity: "base" })],
+  episodes: ["Most episodes", (a, b) => b.episodes.length - a.episodes.length],
+  progress: ["Most left to watch", (a, b) => (b.episodes.length - b.watched) - (a.episodes.length - a.watched)],
+  size: ["Largest on disk", (a, b) => size(b) - size(a)],
+};
+const FILTERS: Record<string, [string, (s: Series) => boolean]> = {
+  all: ["All shows", () => true],
+  unwatched: ["Not started", (s) => s.watched === 0 && !s.lastWatched],
+  started: ["In progress", (s) => (s.watched > 0 || !!s.lastWatched) && s.watched < s.episodes.length],
+  finished: ["Finished", (s) => s.watched === s.episodes.length],
+  subtitles: ["Missing subtitles", (s) => s.episodes.some((e) => !e.subtitles)],
+};
+const size = (s: Series) => s.episodes.reduce((n, e) => n + e.bytes, 0);
+const stored = (key: string, fallback: string, allowed: object) => {
+  try { const v = localStorage.getItem(key); return v && v in allowed ? v : fallback; } catch { return fallback; }
+};
+const store = (key: string, value: string) => { try { localStorage.setItem(key, value); } catch { /* private mode */ } };
 type TitleProps = { text?: string; as?: "span" | "p" | "h2" };
 
 const finished = (e: Episode) => e.duration > 0 && e.position >= e.duration * 0.9;
@@ -82,6 +104,8 @@ function TikLockPanel({ onError }: { onError: (e: unknown) => void }) {
 export default function Library({ Title, onError }: { Title: ComponentType<TitleProps>; onError: (e: unknown) => void }) {
   const [series, setSeries] = useState<Series[] | null>(null);
   const [query, setQuery] = useState("");
+  const [sort, setSort] = useState(() => stored("hghubx-library-sort", "recent", SORTS));
+  const [filter, setFilter] = useState(() => stored("hghubx-library-filter", "all", FILTERS));
   const [feed, setFeed] = useState<{ items: FeedItem[]; start: number } | null>(null);
 
   const reportError = useRef(onError);
@@ -93,8 +117,10 @@ export default function Library({ Title, onError }: { Title: ComponentType<Title
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return (series || []).filter((s) => !q || `${s.englishTitle} ${s.title}`.toLowerCase().includes(q));
-  }, [series, query]);
+    return (series || [])
+      .filter((s) => (!q || `${s.englishTitle} ${s.title}`.toLowerCase().includes(q)) && FILTERS[filter][1](s))
+      .sort(SORTS[sort][1]);
+  }, [series, query, sort, filter]);
 
   function watchSeries(s: Series, fromKey = s.nextKey) {
     const items = s.episodes.map((episode) => ({ series: s, episode }));
@@ -117,12 +143,18 @@ export default function Library({ Title, onError }: { Title: ComponentType<Title
       <div className="toolbar">
         <h1>Library</h1>
         <input type="search" placeholder="Search your downloads" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search your downloads" />
+        <select aria-label="Sort library" value={sort} onChange={(e) => { setSort(e.target.value); store("hghubx-library-sort", e.target.value); }}>
+          {Object.entries(SORTS).map(([k, [label]]) => <option key={k} value={k}>{label}</option>)}
+        </select>
+        <select aria-label="Show" value={filter} onChange={(e) => { setFilter(e.target.value); store("hghubx-library-filter", e.target.value); }}>
+          {Object.entries(FILTERS).map(([k, [label]]) => <option key={k} value={k}>{label}</option>)}
+        </select>
         <button onClick={watchShuffle} disabled={!series?.length}>Shuffle feed</button>
       </div>
       <p className="muted">Everything you've downloaded, from every source. This works without a source selected or an internet connection.</p>
       {series === null && <p>Loading your library…</p>}
       {series?.length === 0 && <p>No downloaded shows yet. Download episodes from Browse and they appear here.</p>}
-      {series && series.length > 0 && !shown.length && <p>No downloads match “{query}”.</p>}
+      {series && series.length > 0 && !shown.length && <p>{query ? `No downloads match “${query}”.` : "No shows match this filter."}</p>}
       <div className="library-grid">
         {shown.map((s) => {
           const total = s.episodes.length;

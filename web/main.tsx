@@ -311,6 +311,8 @@ function App() {
   const sources = useRef<PlaybackSources | null>(null);
   if (!sources.current) sources.current = new PlaybackSources((id, ep, signal) => catalog("play", { id, ep }, signal));
   useEffect(() => () => sources.current?.clear(), []);
+  const [order, setOrderState] = useState<string>(() => { try { return localStorage.getItem("hghubx-browse-order") || "source"; } catch { return "source"; } });
+  const setOrder = (value: string) => { setOrderState(value); try { localStorage.setItem("hghubx-browse-order", value); } catch { /* private mode */ } };
   const [tab, setTab] = useState("browse"),
     [videos, setVideos] = useState<Video[]>([]),
     [loading, setLoading] = useState(false),
@@ -415,10 +417,14 @@ function App() {
     (async () => {
       let r;
       if (tab === "favorites" || tab === "history") {
-        const ids =
+        const watchedAt = new Map(sharedRef.current.history.map((h) => [h.id, h.at || 0]));
+        let ids =
           tab === "favorites"
-            ? sharedRef.current.favs
-            : sharedRef.current.history.map((h) => h.id);
+            ? [...sharedRef.current.favs]
+            : [...sharedRef.current.history].sort((a, b) => (b.at || 0) - (a.at || 0)).map((h) => h.id);
+        // Orders that need the whole list are applied before paging.
+        if (order === "oldest") ids.reverse();
+        if (order === "watched") ids.sort((a, b) => (watchedAt.get(b) || 0) - (watchedAt.get(a) || 0));
         const slice = ids.slice((page - 1) * 20, page * 20);
         const results = await Promise.allSettled(
           slice.map((id) => catalog("detail", { id })),
@@ -473,7 +479,7 @@ function App() {
     return () => {
       alive = false;
     };
-  }, [ready, tab, page, search, scope, category, scope === "indexedTag" ? tagIndex?.scanned : undefined]);
+  }, [ready, tab, page, search, scope, category, scope === "indexedTag" ? tagIndex?.scanned : undefined, tab === "browse" ? "" : order]);
   useEffect(() => {
     if (!detail) {
       setStream("");
@@ -701,6 +707,14 @@ function App() {
   const progress = (id: number, ep: number, t: number, dur: number) => {
     void patch({ history: [{ id, ep, t, dur, at: Date.now() }] }).catch(tell);
   };
+  const episodesOf = (v: Video) => Number(v.episode_count || v.total_episodes || 1);
+  const watchedIds = new Set(shared.history.map((h) => h.id));
+  const pageOrders: Record<string, (a: Video, b: Video) => number> = {
+    most: (a, b) => episodesOf(b) - episodesOf(a),
+    fewest: (a, b) => episodesOf(a) - episodesOf(b),
+    title: (a, b) => String(a.title || "").localeCompare(String(b.title || ""), "zh-Hans-u-co-pinyin"),
+    unwatched: (a, b) => Number(watchedIds.has(a.id)) - Number(watchedIds.has(b.id)),
+  };
   const visible = videos.filter(
     (v) =>
       (tab === "history" ||
@@ -711,6 +725,7 @@ function App() {
         (c) => String(c) === String(v.author?.id) || c === v.author?.name,
       ),
   );
+  if (pageOrders[order]) visible.sort(pageOrders[order]);
   if (!ready)
     return (
       <main className="signin">
@@ -1015,6 +1030,15 @@ function App() {
                   />
                   Hide watched
                 </label>
+                <select aria-label="Order" value={tab === "browse" && ["oldest", "watched"].includes(order) ? "source" : tab === "history" && order === "watched" ? "source" : order} onChange={(e) => { setOrder(e.target.value); setPage(1); }}>
+                  <option value="source">{tab === "favorites" ? "Recently saved" : tab === "history" ? "Recently watched" : "Source order"}</option>
+                  {tab !== "browse" && <option value="oldest">{tab === "favorites" ? "Oldest saved" : "Least recently watched"}</option>}
+                  {tab === "favorites" && <option value="watched">Recently watched</option>}
+                  <option value="unwatched">Not watched first</option>
+                  <option value="most">Most episodes</option>
+                  <option value="fewest">Fewest episodes</option>
+                  <option value="title">Title A–Z (original title)</option>
+                </select>
               </div>
               {tab === "browse" && (
                 <>
