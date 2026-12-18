@@ -133,9 +133,10 @@ export class TikLockExport {
               result.copied++;
             } else {
               result.skipped++;
-              if (result.problems.length < 5) result.problems.push(error.code === "EXDEV"
-                ? "The HGhubX media folder and the TikLock archive are on different drives, so files can't be linked. Turn on copying to copy them instead."
-                : `${title} episode ${episode.ep}: ${error.message}`);
+              const problem = error.code === "EXDEV"
+                ? `Some videos are in ${path.dirname(path.dirname(source))}, which is on a different drive (${path.parse(source).root}) than the TikLock archive (${path.parse(root).root}), so they can't be linked. In Settings, set the HGhubX media folder to a folder on ${path.parse(root).root} (existing videos are moved there), or turn on copying below.`
+                : `${title} episode ${episode.ep}: ${error.message}`;
+              if (result.problems.length < 5 && !result.problems.includes(problem)) result.problems.push(problem);
               return;
             }
           }
