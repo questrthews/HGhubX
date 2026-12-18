@@ -104,3 +104,10 @@ Claude (working from a cloud workspace with write access to `E:\Scripts\HBHubX`,
 
 - Jerry: "the limit should be the drive". `Library` now has no quota by default (`HGHUB_QUOTA_GB` still sets one if wanted). `room()` checks free space on every drive HGhubX writes to: the staging folder and the media folder (`storageDirs`). Downloads pause below `HGHUB_MIN_FREE_GB` free (default 2 GB) and the error names the drive.
 - `/api/status` returns `drives` (root, freeGB, totalGB), `quotaGB` (null when there is no cap) and `minFreeGB`. Settings → Storage shows free space per drive.
+
+### Claude, December 18, 2026: tabs and source editing
+
+- Navigation is now four sections: Library, Browse (sub-views Discover, Favorites, Continue watching), Downloads (Downloading, Subtitles, Finished) and Settings. The `tab` values are unchanged; `main.tsx` maps them into groups.
+- Direction from Jerry: HGhubX's player isn't a priority, because TikLock handles playback of downloads.
+- Source picker (`web/Sources.tsx`) remembers the last group in localStorage (`hghubx-source-group`). The first time, it opens on the active source's group.
+- "Edit sources and groups" lets you set your own name and description per source. These are saved in `<data>/source-custom.json` (`SourceProfiles.customize`, POST `/api/source-profiles`) and override the generated `englishName`/`summary`. Decorated sources also carry `autoName`, `autoSummary`, `customName` and `customDescription`. "Use generated text" clears them.
