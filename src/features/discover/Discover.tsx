@@ -2,9 +2,11 @@ import { Button, Surface } from "../../shared/ui/ios/controls";
 import { Loader } from "../../shared/ui/ios/effects";
 import { memo, useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { api, catalogSortDefaultKey, fmt, isMobile } from "../../shared/api/api";
+import { cardIdentityKey } from "../../shared/api/cardKind";
 import type { Post, TagGroup, TopicCard, TopicDetail, VideoCard } from "../../shared/api/types";
+import { buildCardOpenPage } from "../../shared/model/cardOpen";
 import { ACTION_TOAST_SLOT, useNavigationActions, useSourceState, useToast } from "../../shared/model/store";
-import { MAX_BLOCKED_TAGS, MAX_PINNED_TAGS, MAX_TAG_LENGTH, useContentPreferences } from "../../shared/model/contentPreferences";
+import { MAX_BLOCKED_TAGS, MAX_PINNED_TAGS, MAX_PINNED_TOPICS, MAX_TAG_LENGTH, pinnedTopicsForSource, useContentPreferences, type PinnedTopic } from "../../shared/model/contentPreferences";
 import { AUTO_LOAD_EMPTY_PAGE_LIMIT, useAutoLoadMore } from "../../shared/lib/useAutoLoadMore";
 import { Masonry, MediaCard, VirtualMediaGrid } from "../../shared/ui/cards";
 import { FilteredContent } from "../../shared/ui/FilteredContent";
@@ -169,257 +171,19 @@ function RefreshStatus({ loading, error, onRetry }: { loading: boolean; error: s
   </div>;
 }
 
-/* ================= 专题列表页 ================= */
-export function TopicsPage({ onBack, wide }: { onBack: () => void; wide: boolean }) {
-  const { push } = useNavigationActions();
-  const { capabilities } = useSourceState();
-  const [searching, setSearching] = useState(false);
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const { data, loading, err, load } = useDiscoveryData("topics", api.topics);
-  const items = data?.items ?? [];
-  useInplaceSearchShortcut(capabilities.search && !searching, () => setSearching(true), scrollRef);
 
-  return (
-    <div className="ios-page absolute inset-0 bg-bg flex flex-col">
-      <div className="ios-subpage-header shrink-0" style={{ paddingTop: "var(--sat, 0px)" }}>
-        <div className="ios-subpage-bar">
-          <Button aria-label={tr("common.back")} onClick={onBack} className="ios-nav-btn"><IBack size={20} /></Button>
-          <span className="w-9 h-9 rounded-[12px] bg-pc text-on-pc flex items-center justify-center shrink-0"><TopicIcon size={18} /></span>
-          <div className="flex-1 min-w-0">
-            <h1 className="text-[17px] font-bold text-on leading-tight">{tr("common.collections")}</h1>
-            <div className="text-[12px] text-mut leading-tight mt-0.5">{loading && !items.length ? tr("common.loading") : tr("discover.collections", items.length)}</div>
-          </div>
-          {capabilities.search && <Button onClick={() => setSearching(true)} aria-label={tr("common.search")} className="ios-nav-btn"><ISearch size={18} /></Button>}
-          <Button aria-label={tr("common.refresh")} disabled={loading} aria-busy={loading} onClick={() => void load()} className="ios-nav-btn">{loading ? <Loader className="w-4 h-4" /> : <IRefresh size={18} />}</Button>
-        </div>
-      </div>
+const PIN_HOLD_MS = 600;
+const PIN_MOVE_PX = 10;
 
-      <div ref={scrollRef} className="flex-1 scroll-y pt-3.5 pb-8" aria-busy={loading}>
-        {items.length > 0 && <RefreshStatus loading={loading} error={err} onRetry={() => void load()} />}
-        {loading && !items.length ? (
-          <PosterGridSkeleton count={wide ? 10 : 6} wide={wide} />
-        ) : err && !items.length ? (
-          <Empty icon={<TopicIcon size={26} />} title={tr("discover.failedToLoadCollections")} sub={err} action={tr("common.retry")} onAction={load}>
-            <ErrorRecoveryActions variant="surface" error={err} onRetry={() => void load()} className="mt-3" />
-          </Empty>
-        ) : items.length ? (
-          <div className={`grid gap-3.5 ${wide ? "grid-cols-[repeat(auto-fill,minmax(260px,1fr))]" : "grid-cols-2"}`}>
-            {items.map((t, index) => (
-              <Button key={t.id} onClick={() => push({ kind: "topic", slug: t.slug, name: t.title })}
-                title={t.title} className="ios-topic-card min-w-0 text-left pressable a-rise">
-                <div className="relative w-full" style={{ paddingTop: "56.25%" }}>
-                  <Img src={t.cover} fallbacks={t.cover_fallbacks} eager={index < 4} />
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent" />
-                  <span className="absolute bottom-2 left-2.5 inline-flex items-center h-6 px-2.5 rounded-full bg-black/72 border border-white/15 text-[11.5px] font-semibold text-white/95 tabular-nums">{tr("discover.titles", t.video_count ?? 0)}</span>
-                </div>
-                <div className="px-3 py-2.5">
-                  <div className="text-[14px] font-semibold text-on clamp-1 leading-snug">{t.title}</div>
-                </div>
-              </Button>
-            ))}
-          </div>
-        ) : (
-          <Empty icon={<TopicIcon size={26} />} title={tr("discover.noCollectionsYet")} action={tr("common.refresh")} onAction={() => void load()} />
-        )}
-        {wide && <div className="h-2" />}
-      </div>
-      <ScrollEdgeButtons target={scrollRef} inset="page" active={!searching} />
-      {searching && capabilities.search && <InplaceSearch kind="video" wide={wide} onClose={() => setSearching(false)} onOpenVideo={(v, list, kw) => push({ kind: "feed", videoIds: list.map((x) => x.id), index: list.findIndex((x) => x.id === v.id), title: kw ? tr("common.searchWithValue", kw) : tr("discover.searchCollections") })} />}
-    </div>
-  );
-}
-
-/* ================= 专题详情页 ================= */
-export function TopicPage({ slug, name, onBack, wide }: { slug: string; name: string; onBack: () => void; wide: boolean }) {
-  const { push } = useNavigationActions();
-  const { lineEpoch, capabilities } = useSourceState();
-  const { preferences, blockReason } = useContentPreferences();
-  const filtering = !preferences.paused && (preferences.blockedTags.length > 0 || preferences.hideUntagged);
-  const blockReasonRef = useRef(blockReason);
-  blockReasonRef.current = blockReason;
-  const filteringRef = useRef(filtering);
-  filteringRef.current = filtering;
-  const [searching, setSearching] = useState(false);
-  const [introExpanded, setIntroExpanded] = useState(false);
-  const [emptyStreak, setEmptyStreak] = useState(0);
-  const introId = useId();
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const sentinelRef = useRef<HTMLDivElement>(null);
-  const [state, setState] = useState<{
-    topic: TopicDetail["topic"] | null;
-    related: TopicCard[];
-    videos: VideoCard[];
-    page: number;
-    pages: number;
-    total: number;
-    loading: boolean;
-    loadingMore: boolean;
-    error: string;
-  }>({ topic: null, related: [], videos: [], page: 0, pages: 1, total: 0, loading: true, loadingMore: false, error: "" });
-  const sequence = useRef(0);
-  const busy = useRef(false);
-  const stateRef = useRef(state);
-  stateRef.current = state;
-
-  const load = useCallback(async (page = 1, reset = false) => {
-    if (busy.current) return;
-    busy.current = true;
-    const token = reset ? ++sequence.current : sequence.current;
-    if (reset) setEmptyStreak(0);
-    setState(previous => reset
-      ? { ...previous, topic: null, related: [], videos: [], page: 0, pages: 1, total: 0, loading: true, loadingMore: false, error: "" }
-      : { ...previous, loading: false, loadingMore: true, error: "" });
-    try {
-      const data = await api.topic(slug, page, 20);
-      if (token !== sequence.current) return;
-      const incoming = data?.videos?.items ?? [];
-      if (filteringRef.current && incoming.length > 0) {
-        const visibleCount = incoming.filter(video => !blockReasonRef.current(video.tags)).length;
-        setEmptyStreak(prev => (visibleCount > 0 ? 0 : (reset ? 1 : prev + 1)));
-      } else {
-        setEmptyStreak(0);
-      }
-      setState(previous => {
-        const seen = new Set(reset ? [] : previous.videos.map(video => video.id));
-        const videos = [...(reset ? [] : previous.videos), ...incoming.filter(video => !seen.has(video.id))];
-        return {
-          topic: data?.topic ?? previous.topic,
-          related: data?.related ?? previous.related,
-          videos,
-          page: data?.videos?.pagination?.page ?? page,
-          pages: Math.max(1, data?.videos?.pagination?.pages ?? page),
-          total: Math.max(videos.length, data?.videos?.pagination?.total ?? videos.length),
-          loading: false,
-          loadingMore: false,
-          error: "",
-        };
-      });
-    } catch (error) {
-      if (token === sequence.current) {
-        setState(previous => ({
-          ...previous,
-          loading: false,
-          loadingMore: false,
-          error: error instanceof Error ? error.message : tr("common.failedToLoadPleaseRetry"),
-        }));
-      }
-    } finally {
-      if (token === sequence.current) busy.current = false;
-    }
-  }, [slug, lineEpoch]);
-
-  const loadMore = () => {
-    const current = stateRef.current;
-    if (current.loading || current.loadingMore || current.page >= current.pages) return;
-    void load(current.page + 1);
-  };
-
-  useEffect(() => {
-    busy.current = false;
-    setIntroExpanded(false);
-    setSearching(false);
-    void load(1, true);
-    return () => { sequence.current++; busy.current = false; };
-  }, [load]);
-
-  const { topic, related, videos, page, pages, total, loading, loadingMore, error } = state;
-  const hasMore = page < pages;
-  useEffect(() => { setEmptyStreak(0); }, [filtering, preferences.blockedTags, preferences.hideUntagged]);
-  const autoLoadPaused = filtering && emptyStreak >= AUTO_LOAD_EMPTY_PAGE_LIMIT;
-
-  useAutoLoadMore({
-    scrollRef,
-    sentinelRef,
-    enabled: !loading && !loadingMore && !error && hasMore && !autoLoadPaused,
-    watchKey: `${page}:${pages}:${videos.length}`,
-    onLoadMore: loadMore,
-    rootMargin: "260px",
-  });
-  useInplaceSearchShortcut(capabilities.search && !searching, () => setSearching(true), scrollRef);
-
-  return (
-    <div className="ios-page absolute inset-0 bg-bg flex flex-col">
-      <div className="ios-subpage-header shrink-0" style={{ paddingTop: "var(--sat, 0px)" }}>
-        <div className="ios-subpage-bar">
-          <Button aria-label={tr("common.back")} onClick={onBack} className="ios-nav-btn"><IBack size={20} /></Button>
-          <span aria-hidden="true" className="w-9 h-9 rounded-[12px] bg-pc text-on-pc flex items-center justify-center shrink-0"><TopicIcon size={18} /></span>
-          <div className="flex-1 min-w-0">
-            <h1 className="text-[17px] font-bold text-on leading-tight truncate" title={topic?.title || name}>{topic?.title || name}</h1>
-            <div className="text-[12px] text-mut leading-tight mt-0.5">{loading ? tr("common.loading") : tr("discover.loadedTitles", videos.length, total)}</div>
-          </div>
-          {capabilities.search && <Button onClick={() => setSearching(true)} aria-label={tr("common.search")} className="ios-nav-btn"><ISearch size={18} /></Button>}
-        </div>
-      </div>
-
-      <div ref={scrollRef} className="flex-1 scroll-y pt-3.5 pb-8" aria-busy={loading}>
-        {topic?.intro && <section className="mb-4" aria-label={tr("discover.collectionIntro")}>
-          <p id={introId} className={`text-[13px] text-mut leading-relaxed break-words ${introExpanded ? "" : "clamp-3"}`}>{topic.intro}</p>
-          <Button aria-expanded={introExpanded} aria-controls={introId} onClick={() => setIntroExpanded(value => !value)} className="mt-1 inline-flex items-center min-h-9 px-0 text-[12px] font-medium text-primary">{introExpanded ? tr("discover.collapseDescription") : tr("discover.expandDescription")}</Button>
-        </section>}
-        {related.length > 0 && (
-          <div className="mb-5">
-            <h2 className="text-[13.5px] font-bold text-on/90 mb-2.5">{tr("discover.relatedCollections")}</h2>
-            <HorizontalShelf bleed={false} label={tr("discover.relatedCollections")} itemCount={related.length} railClassName="gap-3">
-              {related.map((r, index) => (
-                <Button key={r.id} onClick={() => push({ kind: "topic", slug: r.slug, name: r.title })}
-                  className="ios-topic-card w-[156px] shrink-0 text-left snap-start pressable">
-                  <div className="relative w-full" style={{ paddingTop: "56.25%" }}>
-                    <Img src={r.cover} fallbacks={r.cover_fallbacks} fetchPriority={index >= 4 ? "low" : undefined} />
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/65 via-transparent to-transparent" />
-                    <span className="absolute bottom-1.5 left-2 inline-flex items-center h-5 px-2 rounded-full bg-black/62 border border-white/15 text-[11px] font-semibold text-white/95 tabular-nums">{tr("discover.titles", r.video_count ?? 0)}</span>
-                  </div>
-                  <div className="px-2.5 py-2">
-                    <div className="text-[12.5px] font-semibold text-on clamp-1 leading-snug">{r.title}</div>
-                  </div>
-                </Button>
-              ))}
-            </HorizontalShelf>
-          </div>
-        )}
-
-        {loading && !videos.length ? (
-          <PosterGridSkeleton count={wide ? 10 : 6} wide={wide} />
-        ) : error && !videos.length ? (
-          <Empty icon={<TopicIcon size={26} />} title={tr("common.loadFailed")} sub={error} action={tr("common.retry")} onAction={() => void load(1, true)}>
-            <ErrorRecoveryActions variant="surface" error={error} onRetry={() => void load(1, true)} className="mt-3" />
-          </Empty>
-        ) : videos.length ? (
-          <Masonry videos={videos} scopeKey={slug} wide={wide} onOpen={(v, visible) => push({ kind: "feed", videoIds: visible.map((x) => x.id), index: visible.findIndex((x) => x.id === v.id), title: topic?.title || name })} />
-        ) : (
-          <Empty icon={<TopicIcon size={26} />} title={tr("category.noContent")} action={tr("common.refresh")} onAction={() => void load(1, true)} />
-        )}
-        {error && videos.length > 0 && <div role="alert" className="mt-3 flex flex-wrap items-center justify-center gap-2 text-[13px] text-danger">
-          <span className="min-w-0 break-words">{tr("discover.failedToLoadMore", error)}</span>
-          <Button disabled={loadingMore} onClick={loadMore} className="px-3 text-primary">{tr("common.retry")}</Button>
-        </div>}
-        {loadingMore && <div className="flex justify-center py-3"><Loader label={tr("discover.loadingMoreCollectionVideos")} className="w-6 h-6" /></div>}
-        {!loading && !loadingMore && !error && hasMore && autoLoadPaused && <Button variant="secondary" onClick={() => { setEmptyStreak(0); loadMore(); }} className="mt-3 w-full text-[13px]">{tr("discover.loadMore", videos.length, total)}</Button>}
-        {!loading && !loadingMore && !hasMore && videos.length > 0 && <div className="py-3 text-center text-[12px] text-dim">{tr("discover.allTitlesLoaded", total)}</div>}
-        <div ref={sentinelRef} className="h-6" aria-hidden="true" />
-        {wide && <div className="h-2" />}
-      </div>
-      <ScrollEdgeButtons target={scrollRef} inset="page" active={!searching} />
-      {searching && capabilities.search && <InplaceSearch kind="video" wide={wide} onClose={() => setSearching(false)} onOpenVideo={(v, list, kw) => push({ kind: "feed", videoIds: list.map((x) => x.id), index: list.findIndex((x) => x.id === v.id), title: kw ? tr("common.searchWithValue", kw) : tr("common.search") })} />}
-    </div>
-  );
-}
-
-/* ================= 标签聚合页 ================= */
-const TAG_PIN_HOLD_MS = 600;
-const TAG_PIN_MOVE_PX = 10;
-
-/** A tag chip that opens on tap and toggles its pinned state on a deliberate hold (or single tap in manage mode). */
-const TagPinChip = memo(function TagPinChip({ name, hotScore, pinned, board = false, editing = false, onOpen, onTogglePin }: {
-  name: string; hotScore?: number; pinned: boolean; board?: boolean; editing?: boolean;
-  /** Passed by TagsPage to invalidate memoization on locale switches. */
-  locale: string;
-  onOpen: (name: string) => void; onTogglePin: (name: string) => void;
-}) {
+/** Tap opens; a deliberate hold (or single tap in manage mode) toggles the pin. Shared by tag chips and collection cards. */
+function usePinHold(editing: boolean, onTogglePin: () => void) {
   const [pressing, setPressing] = useState(false);
   const timer = useRef<number | null>(null);
   const origin = useRef<{ x: number; y: number } | null>(null);
   const longPressed = useRef(false);
   const suppressClick = useRef(false);
+  const toggleRef = useRef(onTogglePin);
+  toggleRef.current = onTogglePin;
 
   const clearTimer = useCallback(() => {
     if (timer.current !== null) {
@@ -450,12 +214,12 @@ const TagPinChip = memo(function TagPinChip({ name, hotScore, pinned, board = fa
       origin.current = null;
       setPressing(false);
       triggerHaptic("medium");
-      onTogglePin(name);
-    }, TAG_PIN_HOLD_MS);
+      toggleRef.current();
+    }, PIN_HOLD_MS);
   };
   const pointerMove = (event: ReactPointerEvent<HTMLButtonElement>) => {
     if (longPressed.current || !origin.current) return;
-    if (Math.hypot(event.clientX - origin.current.x, event.clientY - origin.current.y) > TAG_PIN_MOVE_PX) cancelHold();
+    if (Math.hypot(event.clientX - origin.current.x, event.clientY - origin.current.y) > PIN_MOVE_PX) cancelHold();
   };
   const pointerUp = () => {
     clearTimer();
@@ -467,31 +231,666 @@ const TagPinChip = memo(function TagPinChip({ name, hotScore, pinned, board = fa
     longPressed.current = false;
     suppressClick.current = false;
   };
-  const click = (event: ReactMouseEvent<HTMLButtonElement>) => {
+  /** Returns true when the click was consumed by pin handling and must not open the item. */
+  const consumeClick = (event: ReactMouseEvent<HTMLButtonElement>): boolean => {
     if (editing) {
       triggerHaptic("tap");
-      onTogglePin(name);
-      return;
+      toggleRef.current();
+      return true;
     }
     if (suppressClick.current) {
       suppressClick.current = false;
       event.preventDefault();
       event.stopPropagation();
+      return true;
+    }
+    return false;
+  };
+  const useMobileHold = isMobile && !editing;
+  const holdProps = {
+    onPointerDown: useMobileHold ? pointerDown : undefined,
+    onPointerMove: useMobileHold ? pointerMove : undefined,
+    onPointerUp: useMobileHold ? pointerUp : undefined,
+    onPointerCancel: useMobileHold ? pointerCancel : undefined,
+    onPointerLeave: useMobileHold ? cancelHold : undefined,
+  };
+  return { pressing, holdProps, consumeClick };
+}
+
+/** Pinned-collection chip on the board; same pill as a pinned tag chip. */
+const TopicPinChip = memo(function TopicPinChip({ topic, editing = false, onOpen, onTogglePin }: {
+  topic: PinnedTopic; editing?: boolean;
+  /** Passed by TopicsPage to invalidate memoization on locale switches. */
+  locale: string;
+  onOpen: (topic: PinnedTopic) => void; onTogglePin: (topic: PinnedTopic) => void;
+}) {
+  const { pressing, holdProps, consumeClick } = usePinHold(editing, () => onTogglePin(topic));
+  return <Button type="button"
+    aria-pressed={editing ? true : undefined}
+    aria-label={editing
+      ? `${tr("discover.unpinThisCollection")}: ${topic.title}`
+      : isMobile ? tr("discover.longPressToUnpin", topic.title) : topic.title}
+    data-topic-slug={topic.slug} data-pinned="true" data-pin-surface="board" data-pressing={pressing ? "true" : undefined}
+    {...holdProps}
+    onClick={event => { if (!consumeClick(event)) onOpen(topic); }}
+    onContextMenu={event => {
+      event.preventDefault();
+      if (!isMobile) onTogglePin(topic);
+    }}
+    className="ios-filter-pill tag-pin-pill max-w-full min-w-0 gap-1.5 text-left">
+    {editing && <IPinF size={12} aria-hidden="true" className="shrink-0 text-primary" />}
+    <span className="min-w-0 whitespace-normal break-words text-on/95">{topic.title}</span>
+  </Button>;
+});
+
+/** Collection card: tap opens, long-press pins (manage mode: tap toggles), desktop gets a hover pin button. */
+const TopicPinCard = memo(function TopicPinCard({ topic, pinned, editing = false, eager = false, onOpen, onTogglePin }: {
+  topic: TopicCard; pinned: boolean; editing?: boolean; eager?: boolean;
+  /** Passed by TopicsPage to invalidate memoization on locale switches. */
+  locale: string;
+  onOpen: (topic: TopicCard) => void; onTogglePin: (topic: TopicCard) => void;
+}) {
+  const { pressing, holdProps, consumeClick } = usePinHold(editing, () => onTogglePin(topic));
+  const pinActionLabel = pinned ? tr("discover.unpinThisCollection") : tr("discover.pinThisCollection");
+  const card = <Button type="button"
+    aria-pressed={editing ? pinned : undefined}
+    aria-label={editing
+      ? `${pinActionLabel}: ${topic.title}`
+      : isMobile ? (pinned ? tr("discover.longPressToUnpin", topic.title) : tr("discover.longPressToPin", topic.title)) : topic.title}
+    data-topic-slug={topic.slug} data-pinned={pinned ? "true" : undefined} data-pressing={pressing ? "true" : undefined}
+    {...holdProps}
+    onClick={event => { if (!consumeClick(event)) onOpen(topic); }}
+    onContextMenu={event => {
+      event.preventDefault();
+      if (!isMobile) onTogglePin(topic);
+    }}
+    title={topic.title} className="ios-topic-card w-full min-w-0 text-left pressable a-rise">
+    <div className="relative w-full" style={{ paddingTop: "56.25%" }}>
+      <Img src={topic.cover} fallbacks={topic.cover_fallbacks} eager={eager} />
+      <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent" />
+      <span className="absolute bottom-2 left-2.5 inline-flex items-center h-6 px-2.5 rounded-full bg-black/72 border border-white/15 text-[11.5px] font-semibold text-white/95 tabular-nums">{tr("discover.titles", topic.video_count ?? 0)}</span>
+      {pinned && <span aria-hidden="true" className="absolute top-2 right-2 inline-flex items-center justify-center w-6 h-6 rounded-full bg-black/62 border border-white/15 text-primary"><IPinF size={12} /></span>}
+    </div>
+    <div className="px-3 py-2.5">
+      <div className="text-[14px] font-semibold text-on clamp-1 leading-snug">{topic.title}</div>
+    </div>
+  </Button>;
+  if (isMobile || editing) return card;
+  return (
+    <span className="group/card relative block min-w-0">
+      {card}
+      <button
+        type="button"
+        aria-label={`${pinActionLabel}: ${topic.title}`}
+        title={pinActionLabel}
+        aria-pressed={pinned}
+        onClick={(event) => {
+          event.stopPropagation();
+          onTogglePin(topic);
+        }}
+        className={`ios-history-chip-remove z-[1] cursor-pointer opacity-0 pointer-events-none transition-opacity duration-150 group-hover/card:opacity-100 group-hover/card:pointer-events-auto group-focus-within/card:opacity-100 group-focus-within/card:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto focus-visible:outline-2 focus-visible:outline-[var(--p-primary)] focus-visible:outline-offset-2 ${pinned ? "bg-primary text-on-primary border-transparent hover:opacity-90" : ""}`}
+      >
+        {pinned ? <IPinF size={11} /> : <IPin size={11} />}
+      </button>
+    </span>
+  );
+});
+
+/* ================= 专题列表页 ================= */
+export function TopicsPage({ onBack, wide }: { onBack: () => void; wide: boolean }) {
+  const locale = useLocale();
+  const { push } = useNavigationActions();
+  const toast = useToast();
+  const { capabilities, activeSource } = useSourceState();
+  const { preferences, isTopicPinned, togglePinnedTopic } = useContentPreferences();
+  const sourceId = activeSource?.id ?? "";
+  const pinnedTopics = useMemo(
+    () => pinnedTopicsForSource(preferences, sourceId),
+    [preferences, sourceId],
+  );
+  const pinnedCountRef = useRef(pinnedTopics.length);
+  pinnedCountRef.current = pinnedTopics.length;
+  const [searching, setSearching] = useState(false);
+  const [pinEditing, setPinEditing] = useState(false);
+  const [filterQuery, setFilterQuery] = useState("");
+  const filterInputRef = useRef<HTMLInputElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const { data, loading, err, load } = useDiscoveryData("topics", api.topics);
+  const items = useMemo(() => data?.items ?? [], [data]);
+  useEffect(() => { setFilterQuery(""); setPinEditing(false); }, [sourceId]);
+  const deferredFilterQuery = useDeferredValue(filterQuery);
+  const normalizedFilter = deferredFilterQuery.trim().toLowerCase();
+  const filterTokens = useMemo(
+    () => (normalizedFilter ? normalizedFilter.split(/\s+/).filter(Boolean) : []),
+    [normalizedFilter],
+  );
+  const filterActive = filterTokens.length > 0;
+  const filteredItems = useMemo(() => {
+    if (!filterActive) return items;
+    return items.filter(topic => {
+      const haystack = `${topic.title.toLowerCase()} ${topic.slug.toLowerCase()}`;
+      return filterTokens.every(token => haystack.includes(token));
+    });
+  }, [filterActive, filterTokens, items]);
+  const openTopic = useCallback((topic: { slug: string; title: string }) => {
+    push({ kind: "topic", slug: topic.slug, name: topic.title });
+  }, [push]);
+  const togglePin = useCallback((topic: { slug: string; title: string; cover?: string; video_count?: number }) => {
+    if (!sourceId) return;
+    const currentlyPinned = isTopicPinned(sourceId, topic.slug);
+    if (!currentlyPinned && pinnedCountRef.current >= MAX_PINNED_TOPICS) {
+      toast(tr("discover.upToPinnedCollections", MAX_PINNED_TOPICS), "info", ACTION_TOAST_SLOT);
       return;
     }
-    onOpen(name);
+    togglePinnedTopic({ slug: topic.slug, title: topic.title, cover: topic.cover, video_count: topic.video_count, sourceId });
+    toast(currentlyPinned ? tr("discover.unpinned", topic.title) : tr("discover.pinnedCollection", topic.title), currentlyPinned ? "info" : "ok", ACTION_TOAST_SLOT);
+  }, [isTopicPinned, sourceId, toast, togglePinnedTopic]);
+  useInplaceSearchShortcut(capabilities.search && !searching, () => setSearching(true), scrollRef);
+
+  return (
+    <div className="ios-page absolute inset-0 bg-bg flex flex-col">
+      <div className="ios-subpage-header shrink-0" style={{ paddingTop: "var(--sat, 0px)" }}>
+        <div className="ios-subpage-bar">
+          <Button aria-label={tr("common.back")} onClick={onBack} className="ios-nav-btn"><IBack size={20} /></Button>
+          <span className="w-9 h-9 rounded-[12px] bg-pc text-on-pc flex items-center justify-center shrink-0"><TopicIcon size={18} /></span>
+          <div className="flex-1 min-w-0">
+            <h1 className="text-[17px] font-bold text-on leading-tight">{tr("common.collections")}</h1>
+            <div className="text-[12px] text-mut leading-tight mt-0.5">{loading && !items.length ? tr("common.loading") : tr("discover.collections", items.length)}</div>
+          </div>
+          {capabilities.search && <Button onClick={() => setSearching(true)} aria-label={tr("common.search")} className="ios-nav-btn"><ISearch size={18} /></Button>}
+          <Button aria-label={tr("common.refresh")} disabled={loading} aria-busy={loading} onClick={() => void load()} className="ios-nav-btn">{loading ? <Loader className="w-4 h-4" /> : <IRefresh size={18} />}</Button>
+        </div>
+      </div>
+
+      <div ref={scrollRef} className="flex-1 scroll-y pt-3.5 pb-8" aria-busy={loading}>
+        {items.length > 0 && <RefreshStatus loading={loading} error={err} onRetry={() => void load()} />}
+        {items.length > 0 && (
+          <div className="mb-3.5">
+            <LocalSearchInput
+              ref={filterInputRef}
+              value={filterQuery}
+              onChange={setFilterQuery}
+              placeholder={tr("discover.filterCollectionsPending")}
+              ariaLabel={tr("discover.filterCollections")}
+              clearLabel={tr("common.clearFilter")}
+              data-topics-filter=""
+            />
+            {filterActive && filteredItems.length > 0 && (
+              <p role="status" className="mt-1.5 text-[12px] text-mut tabular-nums">
+                {tr("discover.matchedCollections", filteredItems.length, items.length)}
+              </p>
+            )}
+          </div>
+        )}
+        {items.length > 0 && filterActive && pinEditing && (
+          <div className="mb-3 flex items-center justify-between gap-2 px-1">
+            <span className="text-[12.5px] font-semibold text-primary">{tr("discover.pinnedCollections")}</span>
+            <Button type="button" onClick={() => setPinEditing(false)}
+              className="min-h-11 px-3 rounded-full text-[12.5px] font-semibold text-primary pressable">
+              {tr("common.done")}
+            </Button>
+          </div>
+        )}
+        {items.length > 0 && !filterActive && <Surface data-pin-board className="mb-3.5 rounded-[22px] bg-s1 p-4 a-rise" aria-label={tr("discover.pinnedCollections")}>
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="flex items-center gap-1.5 text-[14.5px] font-bold text-on"><IPin size={15} className="text-primary" />{tr("discover.pinnedCollections")}</h2>
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="text-[12px] text-dim tabular-nums" aria-live="polite">{tr("discover.count", pinnedTopics.length)}</span>
+              <Button type="button" aria-pressed={pinEditing} onClick={() => setPinEditing(v => !v)}
+                className="min-h-11 px-2.5 -mr-1.5 inline-flex items-center rounded-full text-[12.5px] font-semibold text-primary pressable">
+                {pinEditing ? tr("common.done") : tr("account.manage")}
+              </Button>
+            </div>
+          </div>
+          <p className="mt-1 text-[12px] leading-relaxed text-mut">
+            {!isMobile
+              ? tr("discover.desktopPinCollectionHint")
+              : pinnedTopics.length ? tr("discover.longPressACollectionToPin") : tr("discover.longPressACollectionBelowTo")}
+          </p>
+          {pinnedTopics.length > 0 && <div className="mt-3 flex flex-wrap gap-2">
+            {pinnedTopics.map(topic => <TopicPinChip key={topic.slug} topic={topic} editing={pinEditing} locale={locale} onOpen={openTopic} onTogglePin={togglePin} />)}
+          </div>}
+        </Surface>}
+        {loading && !items.length ? (
+          <PosterGridSkeleton count={wide ? 10 : 6} wide={wide} />
+        ) : err && !items.length ? (
+          <Empty icon={<TopicIcon size={26} />} title={tr("discover.failedToLoadCollections")} sub={err} action={tr("common.retry")} onAction={load}>
+            <ErrorRecoveryActions variant="surface" error={err} onRetry={() => void load()} className="mt-3" />
+          </Empty>
+        ) : items.length ? (
+          filterActive && filteredItems.length === 0 ? (
+            <Empty
+              icon={<TopicIcon size={26} />}
+              title={tr("discover.noMatchingCollectionsFound")}
+              action={tr("common.clearFilter")}
+              onAction={() => { setFilterQuery(""); filterInputRef.current?.focus(); }}
+            />
+          ) : (
+            <div className={`grid gap-3.5 ${wide ? "grid-cols-[repeat(auto-fill,minmax(260px,1fr))]" : "grid-cols-2"}`}>
+              {filteredItems.map((t, index) => (
+                <TopicPinCard key={t.id} topic={t} pinned={isTopicPinned(sourceId, t.slug)} editing={pinEditing}
+                  eager={index < 4} locale={locale} onOpen={openTopic} onTogglePin={togglePin} />
+              ))}
+            </div>
+          )
+        ) : (
+          <Empty icon={<TopicIcon size={26} />} title={tr("discover.noCollectionsYet")} action={tr("common.refresh")} onAction={() => void load()} />
+        )}
+        {wide && <div className="h-2" />}
+      </div>
+      <ScrollEdgeButtons target={scrollRef} inset="page" active={!searching} />
+      {searching && capabilities.search && <InplaceSearch kind="video" wide={wide} onClose={() => setSearching(false)} onOpenVideo={(v, list, kw) => push({ kind: "feed", videoIds: list.map((x) => x.id), index: list.findIndex((x) => x.id === v.id), title: kw ? tr("common.searchWithValue", kw) : tr("discover.searchCollections") })} />}
+    </div>
+  );
+}
+
+/* ================= 专题详情页 ================= */
+export function TopicPage({ slug, name, onBack, wide }: { slug: string; name: string; onBack: () => void; wide: boolean }) {
+  const locale = useLocale();
+  const { push } = useNavigationActions();
+  const toast = useToast();
+  const { lineEpoch, activeSource } = useSourceState();
+  // Server list sorts (catalog.sorts): when the source declares them, the
+  // topic page offers them next to the video count row (TagPage pattern).
+  const listSorts = useMemo<ServerSortOption[]>(
+    () => (activeSource?.catalog?.sorts ?? []).map((sort) => resolveCatalogSortTab(sort, tr)).filter((tab) => tab.key),
+    [activeSource?.catalog?.sorts, locale],
+  );
+  const hasListSorts = listSorts.length > 0;
+  const defaultOrderSort = hasListSorts ? catalogSortDefaultKey(activeSource?.catalog?.sorts) : "";
+  const sortScope = `${activeSource?.id ?? ""}:${slug}`;
+  const [orderSelection, setOrderSelection] = useState<{ scope: string; key: string } | null>(null);
+  // A choice from another topic/source or a removed sort key falls back to the default.
+  const rawOrderSort = orderSelection?.scope === sortScope ? orderSelection.key : defaultOrderSort;
+  const effectiveOrderSort = listSorts.some((option) => option.key === rawOrderSort) ? rawOrderSort : defaultOrderSort;
+  const serverSort = hasListSorts && effectiveOrderSort ? effectiveOrderSort : undefined;
+  const { preferences, blockReason, isTopicPinned, togglePinnedTopic } = useContentPreferences();
+  const sourceId = activeSource?.id ?? "";
+  const topicPinned = Boolean(sourceId) && isTopicPinned(sourceId, slug);
+  const sourcePinnedTopicCount = useMemo(
+    () => pinnedTopicsForSource(preferences, sourceId).length,
+    [preferences, sourceId],
+  );
+  const filtering = !preferences.paused && (preferences.blockedTags.length > 0 || preferences.hideUntagged);
+  const blockReasonRef = useRef(blockReason);
+  blockReasonRef.current = blockReason;
+  const filteringRef = useRef(filtering);
+  filteringRef.current = filtering;
+  const [introExpanded, setIntroExpanded] = useState(false);
+  const [emptyStreak, setEmptyStreak] = useState(0);
+  // Release-status filter (TagPage pattern): choosing ongoing/finished loads
+  // the whole topic (100/page, at most 30 pages) and filters locally; the
+  // per-status counts only exist once that full load has finished.
+  const [workStatusSelection, setWorkStatusSelection] = useState<{ scope: string; value: WorkStatus } | null>(null);
+  const workStatus: WorkStatus = workStatusSelection?.scope === sortScope ? workStatusSelection.value : "all";
+  const workStatusRef = useRef(workStatus);
+  workStatusRef.current = workStatus;
+  const [allVideosLoaded, setAllVideosLoaded] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(20);
+  const allVideosLoading = useRef(false);
+  const introId = useId();
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const sentinelRef = useRef<HTMLDivElement>(null);
+  const [state, setState] = useState<{
+    topic: TopicDetail["topic"] | null;
+    related: TopicCard[];
+    videos: VideoCard[];
+    page: number;
+    pages: number;
+    total: number;
+    loading: boolean;
+    loadingMore: boolean;
+    error: string;
+  }>({ topic: null, related: [], videos: [], page: 0, pages: 1, total: 0, loading: true, loadingMore: false, error: "" });
+  const sequence = useRef(0);
+  const busy = useRef(false);
+  const stateRef = useRef(state);
+  stateRef.current = state;
+
+  const load = useCallback(async (page = 1, reset = false) => {
+    if (busy.current) return;
+    busy.current = true;
+    const token = reset ? ++sequence.current : sequence.current;
+    if (reset) { setEmptyStreak(0); setAllVideosLoaded(false); setVisibleCount(20); }
+    setState(previous => reset
+      ? { ...previous, topic: null, related: [], videos: [], page: 0, pages: 1, total: 0, loading: true, loadingMore: false, error: "" }
+      : { ...previous, loading: false, loadingMore: true, error: "" });
+    try {
+      const data = await api.topic(slug, page, 20, serverSort);
+      if (token !== sequence.current) return;
+      const incoming = data?.videos?.items ?? [];
+      if (filteringRef.current && incoming.length > 0) {
+        const visibleCount = incoming.filter(video => !blockReasonRef.current(video.tags)).length;
+        setEmptyStreak(prev => (visibleCount > 0 ? 0 : (reset ? 1 : prev + 1)));
+      } else {
+        setEmptyStreak(0);
+      }
+      setState(previous => {
+        const seen = new Set(reset ? [] : previous.videos.map(video => cardIdentityKey(video)));
+        const videos = [...(reset ? [] : previous.videos), ...incoming.filter(video => !seen.has(cardIdentityKey(video)))];
+        return {
+          topic: data?.topic ?? previous.topic,
+          related: data?.related ?? previous.related,
+          videos,
+          page: data?.videos?.pagination?.page ?? page,
+          pages: Math.max(1, data?.videos?.pagination?.pages ?? page),
+          total: Math.max(videos.length, data?.videos?.pagination?.total ?? videos.length),
+          loading: false,
+          loadingMore: false,
+          error: "",
+        };
+      });
+    } catch (error) {
+      if (token === sequence.current) {
+        setState(previous => ({
+          ...previous,
+          loading: false,
+          loadingMore: false,
+          error: error instanceof Error ? error.message : tr("common.failedToLoadPleaseRetry"),
+        }));
+      }
+    } finally {
+      if (token === sequence.current) busy.current = false;
+    }
+  }, [slug, lineEpoch, serverSort]);
+
+  const loadMore = () => {
+    const current = stateRef.current;
+    if (current.loading || current.loadingMore || current.page >= current.pages) return;
+    void load(current.page + 1);
   };
 
-  const useMobileHold = isMobile && !editing;
+  // Full-topic load for the release-status filter, mirroring TagPage: first
+  // page at 100/page fixes the page count, the rest follow in batches of 4,
+  // capped at 30 pages. A partial failure keeps what already arrived.
+  const loadAllVideos = useCallback(async () => {
+    if (allVideosLoading.current) return;
+    allVideosLoading.current = true;
+    busy.current = true;
+    const token = ++sequence.current;
+    setEmptyStreak(0);
+    setVisibleCount(20);
+    setState(previous => ({ ...previous, loading: true, loadingMore: false, error: "" }));
+    let all: VideoCard[] = [];
+    let totalPages = 1;
+    let requestedPages = 1;
+    let completedPages = 0;
+    let firstTotal = 0;
+    try {
+      const first = await api.topic(slug, 1, TAG_METRIC_PAGE_SIZE, serverSort);
+      if (token !== sequence.current) return;
+      totalPages = Math.max(1, first?.videos?.pagination?.pages ?? 1);
+      requestedPages = Math.min(totalPages, TAG_METRIC_MAX_PAGES);
+      firstTotal = first?.videos?.pagination?.total ?? 0;
+      all = first?.videos?.items ?? [];
+      completedPages = 1;
+      for (let start = 2; start <= requestedPages; start += 4) {
+        const batch: Promise<Awaited<ReturnType<typeof api.topic>>>[] = [];
+        for (let pageNum = start; pageNum < Math.min(start + 4, requestedPages + 1); pageNum += 1) {
+          batch.push(api.topic(slug, pageNum, TAG_METRIC_PAGE_SIZE, serverSort));
+        }
+        const results = await Promise.all(batch);
+        if (token !== sequence.current) return;
+        for (const result of results) all.push(...(result?.videos?.items ?? []));
+        completedPages += results.length;
+      }
+      if (token !== sequence.current) return;
+      const seen = new Set<string>();
+      const videos = all.filter(video => !seen.has(cardIdentityKey(video)) && !!seen.add(cardIdentityKey(video)));
+      setState(previous => ({
+        topic: first?.topic ?? previous.topic,
+        related: first?.related ?? previous.related,
+        videos,
+        page: requestedPages,
+        pages: totalPages,
+        total: Math.max(videos.length, firstTotal),
+        loading: false,
+        loadingMore: false,
+        error: "",
+      }));
+      setAllVideosLoaded(completedPages >= totalPages);
+    } catch (error) {
+      if (token === sequence.current) {
+        setAllVideosLoaded(false);
+        setState(previous => {
+          const seen = new Set<string>();
+          const videos = all.length
+            ? all.filter(video => !seen.has(cardIdentityKey(video)) && !!seen.add(cardIdentityKey(video)))
+            : previous.videos;
+          return {
+            ...previous,
+            videos,
+            page: all.length ? completedPages : previous.page,
+            pages: all.length ? totalPages : previous.pages,
+            total: all.length ? Math.max(videos.length, firstTotal) : previous.total,
+            loading: false,
+            loadingMore: false,
+            error: error instanceof Error ? error.message : tr("common.failedToLoadPleaseRetry"),
+          };
+        });
+      }
+    } finally {
+      if (token === sequence.current) {
+        allVideosLoading.current = false;
+        busy.current = false;
+      }
+    }
+  }, [slug, lineEpoch, serverSort]);
+
+  const continueFiltered = async () => {
+    const current = stateRef.current;
+    if (busy.current || current.page >= current.pages) return;
+    busy.current = true;
+    const token = ++sequence.current;
+    setState(previous => ({ ...previous, loadingMore: true, error: "" }));
+    try {
+      const page = current.page + 1;
+      const data = await api.topic(slug, page, TAG_METRIC_PAGE_SIZE, serverSort);
+      if (token !== sequence.current) return;
+      const seen = new Set(current.videos.map(cardIdentityKey));
+      const more = (data.videos?.items ?? []).filter(v => !seen.has(cardIdentityKey(v)) && !!seen.add(cardIdentityKey(v)));
+      const pages = data.videos?.pagination?.pages ?? current.pages;
+      setState(previous => ({ ...previous, videos: [...previous.videos, ...more], page, pages, loadingMore: false }));
+      setAllVideosLoaded(page >= pages);
+      setVisibleCount(count => count + 20);
+    } catch (e) {
+      if (token === sequence.current) setState(previous => ({
+        ...previous, loadingMore: false, error: e instanceof Error ? e.message : tr("common.failedToLoadPleaseRetry"),
+      }));
+    } finally {
+      if (token === sequence.current) busy.current = false;
+    }
+  };
+
+  const changeWorkStatus = (value: WorkStatus) => {
+    if (value === workStatus) return;
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+    setVisibleCount(20);
+    setWorkStatusSelection({ scope: sortScope, value });
+    if (value === "all" && !allVideosLoaded) {
+      // A partial filter snapshot uses 100/page, never resume it at 20/page.
+      allVideosLoading.current = false;
+      busy.current = false;
+      void load(1, true);
+    } else if (value !== "all" && workStatus === "all" && !allVideosLoaded) {
+      void loadAllVideos();
+    }
+  };
+
+  const changeOrderSort = (value: string) => {
+    if (value === effectiveOrderSort) return;
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+    setOrderSelection({ scope: sortScope, key: value });
+    // The load effect re-runs when the sort changes and reloads from page 1;
+    // in a release-status filter it re-runs the full load instead (TagPage
+    // pattern), discarding the old order's snapshot and counts.
+    setAllVideosLoaded(false);
+    setVisibleCount(20);
+    if (workStatus !== "all") {
+      setState(previous => ({ ...previous, videos: [], page: 0, pages: 1, total: 0, error: "" }));
+    }
+  };
+
+  const togglePin = useCallback(() => {
+    if (!sourceId) return;
+    if (!topicPinned && sourcePinnedTopicCount >= MAX_PINNED_TOPICS) {
+      toast(tr("discover.upToPinnedCollections", MAX_PINNED_TOPICS), "info", ACTION_TOAST_SLOT);
+      return;
+    }
+    const current = stateRef.current.topic;
+    togglePinnedTopic({
+      slug,
+      title: current?.title || name,
+      cover: current?.cover,
+      video_count: current?.video_count,
+      sourceId,
+    });
+    toast(topicPinned ? tr("discover.unpinned", name) : tr("discover.pinnedCollection", name), topicPinned ? "info" : "ok", ACTION_TOAST_SLOT);
+  }, [name, slug, sourceId, sourcePinnedTopicCount, toast, togglePinnedTopic, topicPinned]);
+
+  useEffect(() => {
+    busy.current = false;
+    allVideosLoading.current = false;
+    setIntroExpanded(false);
+    setAllVideosLoaded(false);
+    if (workStatusRef.current !== "all") void loadAllVideos();
+    else void load(1, true);
+    return () => { sequence.current++; busy.current = false; allVideosLoading.current = false; };
+  }, [load, loadAllVideos]);
+
+  const { topic, related, videos, page, pages, total, loading, loadingMore, error } = state;
+  const hasMore = page < pages;
+  const statusCounts = useMemo(() => allVideosLoaded ? {
+    ongoing: videos.filter(video => !video.is_finished).length,
+    finished: videos.filter(video => video.is_finished).length,
+  } : null, [allVideosLoaded, videos]);
+  const statusVideos = useMemo(
+    () => workStatus === "all" ? videos : videos.filter(video => workStatus === "finished" ? video.is_finished : !video.is_finished),
+    [videos, workStatus],
+  );
+  const localPaging = allVideosLoaded || workStatus !== "all";
+  const visibleVideos = localPaging ? statusVideos.slice(0, visibleCount) : statusVideos;
+  useEffect(() => { setEmptyStreak(0); }, [filtering, preferences.blockedTags, preferences.hideUntagged]);
+  const autoLoadPaused = !localPaging && filtering && emptyStreak >= AUTO_LOAD_EMPTY_PAGE_LIMIT;
+
+  useAutoLoadMore({
+    scrollRef,
+    sentinelRef,
+    enabled: !loading && !loadingMore && !error
+      && (localPaging ? visibleCount < statusVideos.length : hasMore && !autoLoadPaused),
+    watchKey: `${page}:${pages}:${videos.length}:${workStatus}:${visibleCount}:${allVideosLoaded}`,
+    onLoadMore: () => {
+      if (localPaging) setVisibleCount(count => Math.min(count + 20, statusVideos.length));
+      else loadMore();
+    },
+    rootMargin: "260px",
+  });
+
+  return (
+    <div className="ios-page absolute inset-0 bg-bg flex flex-col">
+      <div className="ios-subpage-header shrink-0" style={{ paddingTop: "var(--sat, 0px)" }}>
+        <div className="ios-subpage-bar">
+          <Button aria-label={tr("common.back")} onClick={onBack} className="ios-nav-btn"><IBack size={20} /></Button>
+          <span aria-hidden="true" className="w-9 h-9 rounded-[12px] bg-pc text-on-pc flex items-center justify-center shrink-0"><TopicIcon size={18} /></span>
+          <div className="flex-1 min-w-0">
+            <h1 className="text-[17px] font-bold text-on leading-tight truncate" title={topic?.title || name}>{topic?.title || name}</h1>
+            <div className="text-[12px] text-mut leading-tight mt-0.5">{loading && !videos.length ? tr("common.loading") : tr("discover.loadedTitles", statusVideos.length, total)}</div>
+          </div>
+          <Button onClick={togglePin} aria-pressed={topicPinned} aria-label={topicPinned ? tr("discover.unpinThisCollection") : tr("discover.pinThisCollection")}
+            title={topicPinned ? tr("discover.unpinThisCollection") : tr("discover.pinThisCollection")} className="tag-page-pin">
+            <IPinF size={18} className="tag-page-pin-icon" />
+          </Button>
+        </div>
+      </div>
+
+      <div ref={scrollRef} className="flex-1 scroll-y pt-3.5 pb-8" aria-busy={loading}>
+        {topic?.intro && <section className="mb-4" aria-label={tr("discover.collectionIntro")}>
+          <p id={introId} className={`text-[13px] text-mut leading-relaxed break-words ${introExpanded ? "" : "clamp-3"}`}>{topic.intro}</p>
+          <Button aria-expanded={introExpanded} aria-controls={introId} onClick={() => setIntroExpanded(value => !value)} className="mt-1 inline-flex items-center min-h-9 px-0 text-[12px] font-medium text-primary">{introExpanded ? tr("discover.collapseDescription") : tr("discover.expandDescription")}</Button>
+        </section>}
+        {related.length > 0 && (
+          <div className="mb-5">
+            <h2 className="text-[13.5px] font-bold text-on/90 mb-2.5">{tr("discover.relatedCollections")}</h2>
+            <HorizontalShelf bleed={false} label={tr("discover.relatedCollections")} itemCount={related.length} railClassName="gap-3">
+              {related.map((r, index) => (
+                <Button key={r.id} onClick={() => push({ kind: "topic", slug: r.slug, name: r.title })}
+                  className="ios-topic-card w-[156px] shrink-0 text-left snap-start pressable">
+                  <div className="relative w-full" style={{ paddingTop: "56.25%" }}>
+                    <Img src={r.cover} fallbacks={r.cover_fallbacks} fetchPriority={index >= 4 ? "low" : undefined} />
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/65 via-transparent to-transparent" />
+                    <span className="absolute bottom-1.5 left-2 inline-flex items-center h-5 px-2 rounded-full bg-black/62 border border-white/15 text-[11px] font-semibold text-white/95 tabular-nums">{tr("discover.titles", r.video_count ?? 0)}</span>
+                  </div>
+                  <div className="px-2.5 py-2">
+                    <div className="text-[12.5px] font-semibold text-on clamp-1 leading-snug">{r.title}</div>
+                  </div>
+                </Button>
+              ))}
+            </HorizontalShelf>
+          </div>
+        )}
+
+        {(!loading || videos.length > 0 || Boolean(error)) && (
+          <div className="mb-3 flex items-center gap-2">
+            <TagStatusMenu total={total} status={workStatus} counts={statusCounts} onChange={changeWorkStatus} />
+            {hasListSorts && (
+              <VideoSortMenu className="ml-auto" value="default" direction="desc" onChange={() => {}}
+                serverOptions={listSorts} serverValue={effectiveOrderSort} onServerChange={changeOrderSort} />
+            )}
+          </div>
+        )}
+        {loading && !visibleVideos.length ? (
+          <PosterGridSkeleton count={wide ? 10 : 6} wide={wide} />
+        ) : error && !visibleVideos.length ? (
+          <Empty icon={<TopicIcon size={26} />} title={tr("common.loadFailed")} sub={error}
+            action={workStatus !== "all" && videos.length > 0 ? tr("common.clearFilter") : tr("common.retry")}
+            onAction={() => { if (workStatus !== "all" && videos.length > 0) changeWorkStatus("all"); else void (localPaging ? loadAllVideos() : load(1, true)); }}>
+            <ErrorRecoveryActions variant="surface" error={error} onRetry={() => void (localPaging ? loadAllVideos() : load(1, true))} className="mt-3" />
+          </Empty>
+        ) : visibleVideos.length ? (
+          <Masonry videos={visibleVideos} scopeKey={`${slug}:${workStatus}${hasListSorts ? `:${effectiveOrderSort}` : ""}`} wide={wide} onOpen={(v, visible) => push(buildCardOpenPage(v, visible, topic?.title || name))} />
+        ) : (
+          <Empty icon={<TopicIcon size={26} />} title={tr("category.noContent")}
+            action={workStatus !== "all" ? tr("common.clearFilter") : tr("common.refresh")}
+            onAction={() => { if (workStatus !== "all") changeWorkStatus("all"); else void load(1, true); }} />
+        )}
+        {error && visibleVideos.length > 0 && <div role="alert" className="mt-3 flex flex-wrap items-center justify-center gap-2 text-[13px] text-danger">
+          <span className="min-w-0 break-words">{tr("discover.failedToLoadMore", error)}</span>
+          <Button disabled={loadingMore} onClick={() => void (localPaging ? loadAllVideos() : load(page + 1))} className="px-3 text-primary">{tr("common.retry")}</Button>
+        </div>}
+        {(loadingMore || (loading && visibleVideos.length > 0)) && <div className="flex justify-center py-3"><Loader label={tr("discover.loadingMoreCollectionVideos")} className="w-6 h-6" /></div>}
+        {!loading && !loadingMore && !error && hasMore && workStatus !== "all" && visibleCount >= statusVideos.length && (
+          <Button variant="secondary" onClick={() => void continueFiltered()} className="mt-3 w-full text-[13px]">{tr("discover.loadMore", videos.length, total)}</Button>
+        )}
+        {!loading && !loadingMore && !error && hasMore && autoLoadPaused && <Button variant="secondary" onClick={() => { setEmptyStreak(0); loadMore(); }} className="mt-3 w-full text-[13px]">{tr("discover.loadMore", videos.length, total)}</Button>}
+        {!loading && !loadingMore && !error && visibleVideos.length > 0
+          && (localPaging ? visibleCount >= statusVideos.length && page >= pages : !hasMore)
+          && <div className="py-3 text-center text-[12px] text-dim">{tr("discover.allTitlesLoaded", total)}</div>}
+        <div ref={sentinelRef} className="h-6" aria-hidden="true" />
+        {wide && <div className="h-2" />}
+      </div>
+      <ScrollEdgeButtons target={scrollRef} inset="page" />
+    </div>
+  );
+}
+
+/* ================= 标签聚合页 ================= */
+
+/** A tag chip that opens on tap and toggles its pinned state on a deliberate hold (or single tap in manage mode). */
+const TagPinChip = memo(function TagPinChip({ name, hotScore, pinned, board = false, editing = false, onOpen, onTogglePin }: {
+  name: string; hotScore?: number; pinned: boolean; board?: boolean; editing?: boolean;
+  /** Passed by TagsPage to invalidate memoization on locale switches. */
+  locale: string;
+  onOpen: (name: string) => void; onTogglePin: (name: string) => void;
+}) {
+  const { pressing, holdProps, consumeClick } = usePinHold(editing, () => onTogglePin(name));
+
   const chipButton = <Button type="button"
     aria-pressed={editing ? pinned : undefined}
     aria-label={editing
       ? `${pinned ? tr("discover.unpinThisTag") : tr("discover.pinThisTag")}: ${name}`
       : isMobile ? (pinned ? tr("discover.longPressToUnpin", name) : tr("discover.longPressToPin", name)) : name}
     data-tag-name={name} data-pinned={pinned ? "true" : undefined} data-pin-surface={board ? "board" : "group"} data-pressing={pressing ? "true" : undefined}
-    onPointerDown={useMobileHold ? pointerDown : undefined} onPointerMove={useMobileHold ? pointerMove : undefined}
-    onPointerUp={useMobileHold ? pointerUp : undefined} onPointerCancel={useMobileHold ? pointerCancel : undefined}
-    onPointerLeave={useMobileHold ? cancelHold : undefined} onClick={click} onContextMenu={event => {
+    {...holdProps} onClick={event => { if (!consumeClick(event)) onOpen(name); }} onContextMenu={event => {
       event.preventDefault();
       if (!isMobile) onTogglePin(name);
     }}
@@ -530,9 +929,19 @@ export function TagsPage({ onBack, wide }: { onBack: () => void; wide: boolean }
   const toast = useToast();
   const { lineEpoch, activeSource, sourceStateStatus, capabilities } = useSourceState();
   const { preferences, isTagPinned, togglePinnedTag } = useContentPreferences();
-  const pinnedTags = preferences.pinnedTags;
-  const pinnedCountRef = useRef(pinnedTags.length);
-  pinnedCountRef.current = pinnedTags.length;
+  const sourceId = activeSource?.id ?? "";
+  // This source's pins plus legacy unscoped pins (still manageable here,
+  // but they no longer drive any source's home feed).
+  const pinnedTags = useMemo(
+    () => [...new Set(preferences.pinnedTags.filter(tag => tag.sourceId === sourceId || tag.sourceId === "").map(tag => tag.name))],
+    [preferences.pinnedTags, sourceId],
+  );
+  const scopedPinnedCount = useMemo(
+    () => preferences.pinnedTags.filter(tag => tag.sourceId === sourceId).length,
+    [preferences.pinnedTags, sourceId],
+  );
+  const pinnedCountRef = useRef(scopedPinnedCount);
+  pinnedCountRef.current = scopedPinnedCount;
   const [searching, setSearching] = useState(false);
   const [pinEditing, setPinEditing] = useState(false);
   const [filterQuery, setFilterQuery] = useState("");
@@ -629,14 +1038,14 @@ export function TagsPage({ onBack, wide }: { onBack: () => void; wide: boolean }
     push({ kind: "tag", tag: tagName, name: tagName });
   }, [push]);
   const togglePin = useCallback((name: string) => {
-    const currentlyPinned = isTagPinned(name);
+    const currentlyPinned = isTagPinned(name, sourceId);
     if (!currentlyPinned && pinnedCountRef.current >= MAX_PINNED_TAGS) {
       toast(tr("discover.upToPinnedTags", MAX_PINNED_TAGS), "info", ACTION_TOAST_SLOT);
       return;
     }
-    togglePinnedTag(name);
+    togglePinnedTag(name, sourceId);
     toast(currentlyPinned ? tr("discover.unpinned", name) : tr("discover.pinned", name), currentlyPinned ? "info" : "ok", ACTION_TOAST_SLOT);
-  }, [isTagPinned, toast, togglePinnedTag]);
+  }, [isTagPinned, sourceId, toast, togglePinnedTag]);
   useInplaceSearchShortcut(capabilities.search && !searching, () => setSearching(true), scrollRef);
 
   return (
@@ -728,7 +1137,7 @@ export function TagsPage({ onBack, wide }: { onBack: () => void; wide: boolean }
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {g.tags.map((t) => (
-                    <TagPinChip key={`${g.name}:${t.id}`} name={t.name} hotScore={t.hot_score} pinned={isTagPinned(t.name)} editing={pinEditing}
+                    <TagPinChip key={`${g.name}:${t.id}`} name={t.name} hotScore={t.hot_score} pinned={isTagPinned(t.name, sourceId)} editing={pinEditing}
                       locale={locale} onOpen={openTag} onTogglePin={togglePin} />
                   ))}
                 </div>
@@ -759,7 +1168,8 @@ export function TagPage({ tag, name, onBack, wide }: { tag: string; name: string
   const filteringRef = useRef(filtering);
   filteringRef.current = filtering;
   const tagBlocked = isTagBlocked(name);
-  const tagPinned = isTagPinned(name);
+  const sourceId = activeSource?.id ?? "";
+  const tagPinned = isTagPinned(name, sourceId);
   const cannotAdd = !name.trim() || name.trim().length > MAX_TAG_LENGTH || preferences.blockedTags.length >= MAX_BLOCKED_TAGS;
   const [videos, setVideos] = useState<VideoCard[]>([]);
   const [metricSort, setMetricSort] = useState<VideoSortMetric>("default");
@@ -865,8 +1275,11 @@ export function TagPage({ tag, name, onBack, wide }: { tag: string; name: string
         for (const result of results) all.push(...(result?.items ?? []));
       }
       if (sequence.current.video !== token) return;
-      const seen = new Set<number>();
-      const unique = all.filter(item => !seen.has(item.id) && !!seen.add(item.id));
+      const seen = new Set<string>();
+      const unique = all.filter(item => {
+        const key = cardIdentityKey(item);
+        return !seen.has(key) && !!seen.add(key);
+      });
       setVideos(unique);
       setLoadedVideoTag(tag);
       setVideoPage(requestedPages);
@@ -877,8 +1290,11 @@ export function TagPage({ tag, name, onBack, wide }: { tag: string; name: string
     } catch (error) {
       if (sequence.current.video !== token) return;
       if (all.length) {
-        const seen = new Set<number>();
-        setVideos(all.filter(item => !seen.has(item.id) && !!seen.add(item.id)));
+        const seen = new Set<string>();
+        setVideos(all.filter(item => {
+          const key = cardIdentityKey(item);
+          return !seen.has(key) && !!seen.add(key);
+        }));
         setLoadedVideoTag(tag);
         setVideoPage(requestedPages);
         setVideoPages(totalPages);
@@ -921,8 +1337,8 @@ export function TagPage({ tag, name, onBack, wide }: { tag: string; name: string
         const incoming = result?.items ?? [];
         setVideos(previous => {
           const base = reset ? [] : previous;
-          const seen = new Set(base.map(item => item.id));
-          return [...base, ...incoming.filter(item => !seen.has(item.id))];
+          const seen = new Set(base.map(item => cardIdentityKey(item)));
+          return [...base, ...incoming.filter(item => !seen.has(cardIdentityKey(item)))];
         });
         if (filteringRef.current && incoming.length > 0) {
           const visibleCount = incoming.filter(item => !blockReasonRef.current(item.tags)).length;
@@ -961,13 +1377,13 @@ export function TagPage({ tag, name, onBack, wide }: { tag: string; name: string
     }
   }, [tag, name]);
   const togglePin = useCallback(() => {
-    if (!tagPinned && preferences.pinnedTags.length >= MAX_PINNED_TAGS) {
+    if (!tagPinned && preferences.pinnedTags.filter(tag => tag.sourceId === sourceId).length >= MAX_PINNED_TAGS) {
       toast(tr("discover.upToPinnedTags", MAX_PINNED_TAGS), "info", ACTION_TOAST_SLOT);
       return;
     }
-    togglePinnedTag(name);
+    togglePinnedTag(name, sourceId);
     toast(tagPinned ? tr("discover.unpinned", name) : tr("discover.pinned", name), tagPinned ? "info" : "ok", ACTION_TOAST_SLOT);
-  }, [name, preferences.pinnedTags.length, tagPinned, toast, togglePinnedTag]);
+  }, [name, preferences.pinnedTags, sourceId, tagPinned, toast, togglePinnedTag]);
   const changeMetricSort = (value: VideoSortMetric, direction: VideoSortDirection = "desc") => {
     if (value === metricSort && direction === metricDirection) return;
     if (scrollContainer.current) scrollContainer.current.scrollTop = 0;
@@ -1126,7 +1542,7 @@ export function TagPage({ tag, name, onBack, wide }: { tag: string; name: string
             <VideoSortMenu className="ml-auto" value={metricSort} direction={metricDirection} onChange={changeMetricSort}
               serverOptions={hasListSorts ? listSorts : undefined} serverValue={orderSort} onServerChange={changeOrderSort} />
           </div>
-          <Masonry videos={visibleVideos} scopeKey={`tag-video:${tag}:${metricSort}:${metricDirection}:${workStatus}${hasListSorts ? `:${orderSort}` : ""}`} wide={wide} onOpen={(v, visible) => push({ kind: "feed", videoIds: visible.map(x => x.id), index: visible.findIndex(x => x.id === v.id), title: name })} />
+          <Masonry videos={visibleVideos} scopeKey={`tag-video:${tag}:${metricSort}:${metricDirection}:${workStatus}${hasListSorts ? `:${orderSort}` : ""}`} wide={wide} onOpen={(v, visible) => push(buildCardOpenPage(v, visible, name))} />
         </section>}
         <div ref={videoSentinel} className="h-2" aria-hidden="true" />
         {videoErr && visibleVideos.length > 0 && <div role="status" className="flex flex-wrap items-center justify-center gap-2 py-2 text-[12px] text-mut"><span>{tr("discover.failedToLoadVideosWithValue", videoErr)}</span><Button onClick={() => void (localPaging ? loadAllVideos() : load("video", videoPage + 1))} className="px-3 text-primary">{tr("common.retry")}</Button></div>}
