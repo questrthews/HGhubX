@@ -1,6 +1,6 @@
 # English household edition: Windows and iPad
 
-This edition is based on HGhubX 3.8.2 and newer upstream main changes, with the English household library carried over from the earlier fork. The launcher starts the native Windows application and the local web service together. The native application keeps its source manager, subscriptions, site verification, account support, and current media engine. The English library is a tab in that application's window (**English** / **Original app** in the title bar); iPad Safari opens the same interface over your LAN.
+This edition is based on HGhubX 3.9.3, with the English household library carried over from the earlier fork. The launcher starts the native Windows application and the local web service together. The native application keeps its source manager, subscriptions, site verification, account support, and current media engine. The English library is a tab in that application's window (**English** / **Original app** in the title bar); iPad Safari opens the same interface over your LAN.
 
 ## Start
 
