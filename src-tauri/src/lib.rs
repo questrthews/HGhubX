@@ -19,6 +19,7 @@ mod ios_layout;
 mod ios_media_http;
 #[cfg(target_os = "ios")]
 mod ios_media_session;
+mod library_tab;
 mod lines;
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 pub mod linux_activation;
@@ -306,7 +307,8 @@ fn sync_window_surface_icon(
     {
         use base64::Engine;
         let _ = png_base64;
-        if let Some(window) = app.get_webview_window("main") {
+        // `get_webview_window` is None once the library tab is a second WebView in this window.
+        if let Some(window) = app.get_window("main") {
             match rgba_base64 {
                 Some(encoded)
                     if width > 0
@@ -587,6 +589,8 @@ fn deliver_deep_link_inner(app: &tauri::AppHandle, raw: &str, focus: bool) {
     if focus {
         focus_main_window(app);
     }
+    #[cfg(target_os = "windows")]
+    library_tab::reveal_native(app);
     #[cfg(not(all(desktop, not(target_env = "ohos"))))]
     let _ = focus;
     let _ = app.emit("hg:deep-link", trimmed);
@@ -756,6 +760,7 @@ pub fn run() {
             }
             #[cfg(target_os = "windows")]
             if window.label() == "main" {
+                library_tab::on_window_event(window, event);
                 match event {
                     tauri::WindowEvent::Resized(size) => {
                         let minimized = (size.width == 0 && size.height == 0)
@@ -887,7 +892,7 @@ pub fn run() {
                 })
                 .on_navigation(|webview, url| {
                     #[cfg(desktop)]
-                    if webview.label() == "english-library" {
+                    if webview.label() == library_tab::LABEL {
                         return web_bridge::library_navigation_allowed(url);
                     }
                     if source::browser_fetch::is_browser_fetch_label(webview.label()) {
@@ -1176,9 +1181,10 @@ pub fn run() {
             i18n_packs::commands::i18n_list_installed,
             i18n_packs::commands::i18n_read_pack,
             i18n_packs::commands::i18n_remove_pack,
+            library_tab::library_tab,
         ];
             move |invoke: tauri::ipc::Invoke<tauri::Wry>| {
-                if invoke.message.webview_ref().label() == "english-library" {
+                if invoke.message.webview_ref().label() == library_tab::LABEL {
                     invoke.resolver.reject(i18n_err::key("error.webCommandUnsupported"));
                     true
                 } else { handler(invoke) }

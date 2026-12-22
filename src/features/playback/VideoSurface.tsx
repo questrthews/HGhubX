@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import type Hls from "hls.js";
 import type { ErrorData, Events as HlsEvents, FragBufferedData, ManifestParsedData, MediaAttachingData } from "hls.js";
 import { isIos, isLinuxWebKit, isMobile, isPictureEnhanceSupported, LOCAL, platform } from "../../shared/api/api";
+import { useLibraryTab } from "../../shared/model/libraryTab";
 import { PageCoveredContext } from "../../shared/model/pageVisibility";
 import { clearDesktopVideoDimensions, reportDesktopVideoDimensions } from "../../shared/model/portraitDock";
 import { connectNativeMedia, playbackSource, releaseMediaElement } from "./mediaTransport";
@@ -812,7 +813,9 @@ const VideoSurface = forwardRef<VideoHandle, Props>(function VideoSurface(
     },
     [armIosAudioGuard],
   );
-  const activity = usePlaybackActivity(videoRef, hlsRef, { active, autoPlay, src, trace, backgroundPlay, beforePlay: prepareUnmutedPlay });
+  // The English library tab covers this page without hiding the document, so pause for it here.
+  const { active: libraryCovers } = useLibraryTab();
+  const activity = usePlaybackActivity(videoRef, hlsRef, { active: active && !libraryCovers, autoPlay, src, trace, backgroundPlay, beforePlay: prepareUnmutedPlay });
   const activityRef = useRef(activity);
   activityRef.current = activity;
   const effectiveIdleSuspended = idleSuspended && !active;

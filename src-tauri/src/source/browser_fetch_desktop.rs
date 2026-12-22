@@ -200,6 +200,8 @@ fn emit_verify_ui_state(
         payload["url"] = serde_json::Value::String(origin_url.to_string());
     }
     let _ = app.emit("hg:browser-verify-state", payload);
+    #[cfg(target_os = "windows")]
+    crate::library_tab::hold(app, open);
 }
 
 fn theme_bg_color(dark: bool) -> tauri::window::Color {
@@ -1006,7 +1008,15 @@ fn build_fallback_window(
     // Attach to the main window on Linux (GTK `transient_for` -> Wayland `xdg_toplevel_set_parent`)
     // and Windows (Win32 owned window) so the undecorated fallback stays stacked above main
     // without auto-showing while hidden.
-    #[cfg(any(target_os = "windows", all(target_os = "linux", not(target_env = "ohos"))))]
+    // Windows takes the raw handle: `get_webview_window` is None once main hosts a second WebView.
+    #[cfg(target_os = "windows")]
+    if let Some(main_win) = app.get_window("main") {
+        let Ok(hwnd) = main_win.hwnd() else {
+            return Err(crate::i18n_err::key("error.sourceBrowserFetchFailed"));
+        };
+        builder = builder.owner_raw(hwnd);
+    }
+    #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
     if let Some(main_win) = app.get_webview_window("main") {
         if let Ok(parented) = builder.parent(&main_win) {
             builder = parented;

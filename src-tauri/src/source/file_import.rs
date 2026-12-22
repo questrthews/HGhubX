@@ -349,6 +349,8 @@ fn enqueue_path(app: &tauri::AppHandle, path: PathBuf) -> bool {
 
 #[cfg(not(any(target_os = "android", target_env = "ohos")))]
 fn notify_frontend(app: &tauri::AppHandle) {
+    #[cfg(target_os = "windows")]
+    crate::library_tab::reveal_native(app);
     #[cfg(all(desktop, not(target_env = "ohos")))]
     let main_webview = app.get_webview("main");
     #[cfg(not(all(desktop, not(target_env = "ohos"))))]

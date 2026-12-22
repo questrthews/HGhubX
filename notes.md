@@ -164,3 +164,16 @@ Claude (working from a cloud workspace with write access to `E:\Scripts\HBHubX`,
   - The package goes to the native `sourceImport`. This action skips the "finish downloads first" guard because it never changes the active source.
   - Only HTTPS works; `http://` addresses are upgraded to https. This is a host limit.
   - Web UI: `web/AddSources.tsx` appears in the organizer ("+ Add sources") and in Settings → Sources. It routes native packages and share codes to `sourceImport` and everything else to `sourceAdd`, then lists the result for each site.
+
+### Claude, December 22, 2026: one window instead of two
+
+- Jerry asked for one window. The English edition is now a tab inside the Windows app: **English** and **Original app** buttons in the title bar. It opens on English. The iPad/LAN address and the server are unchanged.
+- **How it works:** `openLibrary` (`src-tauri/src/web_bridge.rs`) used to open a second window. On Windows it now calls `src-tauri/src/library_tab.rs`, which adds the English page as a child WebView of the main window, below the 44 px title bar. The label is still `english-library`, so the navigation guard and the IPC block apply as before. macOS and Linux builds keep the second window.
+  - The title bar (`src/app/shell/DesktopWindowBar.tsx`) draws the buttons from `src/shared/model/libraryTab.ts` (command `library_tab`, event `hg:library-tab`).
+  - Switching tabs pauses the video in the tab you leave. Full-screen video uses the whole window.
+  - Site verification switches to Original app while its prompt is open, then back. Importing a source file or link also switches to Original app.
+  - Links to other sites from the English tab open in the normal browser.
+  - With a second WebView in the window, `get_webview_window("main")` returns None. Use `get_window("main")` or `get_webview("main")`.
+- **New binary:** `runtime.local\native\3.8.2-one-window\hghubx.exe`, with `WebView2Loader.dll` beside it (required). `settings.cmd` selects it unless `HGHUB_NATIVE_EXE` is already set. The old binary is still in `native\3.8.2`, and `start-web-two-windows.cmd` runs it.
+- **How it was built (cloud container, no Windows needed):** `pnpm run build`, then in a scratch copy set `crate-type = ["rlib"]` in `src-tauri/Cargo.toml` (the DLL target exceeds the MinGW export limit) and run `cargo build --locked --release --features custom-protocol --target x86_64-pc-windows-gnu` with `gcc-mingw-w64-x86-64` installed. The MSVC build described above should also work and doesn't need the loader DLL.
+- **Checked:** the Windows build compiles and links, type checks, i18n checks, `test:web` (32 pass), the home-controls browser test, and the title bar buttons in Chromium with a mocked host. **Not checked:** the new exe has not been run on Windows yet.

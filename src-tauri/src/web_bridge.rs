@@ -118,12 +118,15 @@ async fn serve(mut stream: TcpStream, app: tauri::AppHandle, token: &str) -> Res
 async fn dispatch(app: &tauri::AppHandle, input: Value) -> Result<Value, String> {
     let action = input["action"].as_str().unwrap_or("");
     if action == "openLibrary" {
-        if let Some(window) = app.get_webview_window("english-library") {
+        let port = std::env::var("HGHUB_PORT").ok().and_then(|p| p.parse::<u16>().ok()).unwrap_or(17651);
+        let url: url::Url = format!("http://127.0.0.1:{port}/").parse().map_err(|_| crate::i18n_err::key("error.webBridgeFailed"))?;
+        #[cfg(target_os = "windows")]
+        crate::library_tab::open(app, url).map_err(|_| crate::i18n_err::key("error.webBridgeFailed"))?;
+        #[cfg(not(target_os = "windows"))]
+        if let Some(window) = app.get_webview_window(crate::library_tab::LABEL) {
             let _ = window.set_focus();
         } else {
-            let port = std::env::var("HGHUB_PORT").ok().and_then(|p| p.parse::<u16>().ok()).unwrap_or(17651);
-            let url = format!("http://127.0.0.1:{port}/").parse().map_err(|_| crate::i18n_err::key("error.webBridgeFailed"))?;
-            tauri::WebviewWindowBuilder::new(app, "english-library", tauri::WebviewUrl::External(url))
+            tauri::WebviewWindowBuilder::new(app, crate::library_tab::LABEL, tauri::WebviewUrl::External(url))
                 .title("HGhubX").inner_size(1180.0, 800.0).build()
                 .map_err(|_| crate::i18n_err::key("error.webBridgeFailed"))?;
         }
