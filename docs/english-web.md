@@ -1,6 +1,6 @@
 # English household edition: Windows and iPad
 
-This edition is based on HGhubX 3.8.2 and newer upstream main changes, with the English household library carried over from the earlier fork. The launcher starts the native Windows application and the local web service together. The native application keeps its source manager, subscriptions, site verification, account support, and current media engine. A second native window displays the English library; iPad Safari opens the same interface over your LAN.
+This edition is based on HGhubX 3.8.2 and newer upstream main changes, with the English household library carried over from the earlier fork. The launcher starts the native Windows application and the local web service together. The native application keeps its source manager, subscriptions, site verification, account support, and current media engine. The English library is a tab in that application's window (**English** / **Original app** in the title bar); iPad Safari opens the same interface over your LAN.
 
 ## Start
 
@@ -33,7 +33,7 @@ HLS downloads still reject live playlists, byte-range playlists, separate audio/
 
 `npm run build` builds the native frontend; `npm run web:build` builds the English frontend. Build the Windows executable with `cargo build --manifest-path src-tauri/Cargo.toml --locked --features custom-protocol` (release builds may add `--release`). Existing custom backend/browser checks run with `npm run test:web` and `npm run test:web:browser`. The prior hardcoded API fallback checks belong to the retired adapter; upstream native playback normalization now owns that contract.
 
-The private adapter binds only `127.0.0.1:17652`, requires an ephemeral capability, rejects browser Origins and dispatches an explicit subset of source actions. The isolated English native window only navigates to its exact loopback service origin and cannot invoke native commands. Native frontend Origin rules, CSP, source signature checks, DNS pinning and upstream network policy remain in force. The public-facing service defaults to loopback unless its launcher or `HGHUB_HOST` enables LAN access.
+The private adapter binds only `127.0.0.1:17652`, requires an ephemeral capability, rejects browser Origins and dispatches an explicit subset of source actions. The isolated English WebView (`src-tauri/src/library_tab.rs`) only navigates to its exact loopback service origin and cannot invoke native commands. Native frontend Origin rules, CSP, source signature checks, DNS pinning and upstream network policy remain in force. The public-facing service defaults to loopback unless its launcher or `HGHUB_HOST` enables LAN access.
 
 No router port forwarding is needed. As requested, password-free LAN users can manage the shared library; run it on your trusted home network. On 2026-12-11 the user confirmed that the public MP4 and HLS samples both play normally in iPad Safari over the LAN. This confirms the migrated transport path for those samples, not the former unavailable catalog.
 

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { platform as envPlatform } from "../../shared/api/api";
 import { tr, useLocale } from "../../shared/i18n";
+import { selectLibraryTab, useLibraryTab } from "../../shared/model/libraryTab";
 import { exitPortraitDock, getPortraitDockSnapshot } from "../../shared/model/portraitDock";
 import { BrandMarkSvg } from "../../shared/ui/brandMark";
 import ResizeHandles from "./ResizeHandles";
@@ -52,6 +53,7 @@ export function DesktopWindowBar({
 }) {
   useLocale();
   const canAlwaysOnTop = isDesktopAlwaysOnTopPlatform(platform);
+  const library = useLibraryTab();
   const [maxed, setMaxed] = useState(false);
   /* macOS 原生全屏：红绿灯被系统隐藏，标题栏左侧 84px 让位要收回（见 index.css） */
   const [nativeFs, setNativeFs] = useState(false);
@@ -169,9 +171,20 @@ export function DesktopWindowBar({
         <WindowLogo size={24} />
         <span>HG<span className="win-wordmark-light">hub</span>X</span>
       </div>
-      {leftTools}
+      {library.available && (
+        <div className="win-library-tabs" role="group" aria-label={tr("app.viewSwitcher")}>
+          {[true, false].map((english) => (
+            <button key={String(english)} type="button" aria-pressed={library.active === english}
+              onClick={() => selectLibraryTab(english)}>
+              {english ? tr("app.englishLibraryTab") : tr("app.originalAppTab")}
+            </button>
+          ))}
+        </div>
+      )}
+      {/* The page tools act on the native app, which the library covers. */}
+      {!library.active && leftTools}
       <div className="win-drag-region" data-tauri-drag-region />
-      {rightTools}
+      {!library.active && rightTools}
       {canAlwaysOnTop && (
         <button
           type="button"

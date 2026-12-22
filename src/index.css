@@ -199,6 +199,15 @@ input[type="range"].hg-range::-webkit-slider-thumb { -webkit-appearance: none; w
 }
 .win-wordmark { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 700; color: var(--p-on); letter-spacing: -.3px; }
 .win-wordmark-light { font-weight: 400; color: var(--p-mut); }
+.win-library-tabs { display: flex; gap: 2px; margin-left: 10px; padding: 2px; border-radius: 9px; background: var(--p-hover); }
+.win-library-tabs button {
+  height: 26px; padding: 0 12px; border: 0; border-radius: 7px; background: transparent;
+  color: var(--p-mut); font-size: 12.5px; font-weight: 600; white-space: nowrap;
+}
+.win-library-tabs button:hover { color: var(--p-on); }
+.win-library-tabs button[aria-pressed="true"] { background: var(--p-pc); color: var(--p-on-pc); }
+.win-library-tabs button:focus-visible { outline: 2px solid var(--p-primary); outline-offset: 1px; }
+.win-root[data-portrait-dock="true"] .win-library-tabs { display: none; }
 .win-drag-region { flex: 1; height: 100%; }
 .win-caption-tool {
   width: 34px; height: 30px; border: 0; background: transparent; border-radius: 6px;
