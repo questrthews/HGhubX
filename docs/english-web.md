@@ -18,6 +18,10 @@ Stock app checks and desktop installation are disabled by the default Rust `hous
 
 New web favorites and watch history are separated by source ID. The previous `state.json` remains intact; it is not attached to an unrelated source with potentially colliding numeric video IDs. Existing downloaded files remain visible and playable regardless of the active source. Offline positions belong to the downloaded file, and automatic next-episode playback only selects files from the same source. Retrying an old job requires its original source; legacy jobs cannot silently fetch the same numeric ID from a different plugin.
 
+## New episodes
+
+Browse → New episodes checks favorites and completed downloads from every source, every 6 hours while the server runs or on request. MacCMS sites are read directly, so their source need not be active. Other sources are checked while active. The first check of a show sets the baseline, and later episodes stay marked as new until the show is opened, its new episodes are queued, or it is marked as seen. Results are kept in `episode-checks.json` in the data folder.
+
 ## Retained custom features
 
 - English interface and cached background title/description translation through Ollama or an OpenAI-compatible endpoint. `HGHUB_TRANSLATOR=ollama`, `HGHUB_TRANSLATION_URL=http://YOUR-SERVER:11434`, and `HGHUB_TRANSLATION_MODEL=qwen3:8b` select the existing server. Text is displayed as text, with model/markup artifacts cleaned.

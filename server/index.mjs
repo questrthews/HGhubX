@@ -19,6 +19,7 @@ import { CatalogTags } from "./catalog-tags.mjs";
 import { SourceProfiles } from "./source-profiles.mjs";
 import { MaccmsCategories, isMaccms, listUrl } from "./maccms-categories.mjs";
 import { addSources } from "./source-add.mjs";
+import { EpisodeChecks, stateFileFor } from "./episode-checks.mjs";
 import { WebSourceGroups } from "./web-source-groups.mjs";
 import { seriesList, thumbnail } from "./library-view.mjs";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -71,7 +72,7 @@ async function syncScope() {
   const id = sources.activeSourceId || "no-source";
   if (id !== scopeId) {
     scopeId = id;
-    stateFile = path.join(dir, `state-source-${crypto.createHash("sha256").update(id).digest("hex").slice(0, 24)}.json`);
+    stateFile = stateFileFor(dir, id);
     state = { ...defaults };
     try { state = { ...defaults, ...JSON.parse(fs.readFileSync(stateFile, "utf8")) }; } catch {}
   }
@@ -110,6 +111,13 @@ process.once("exit", () => subtitles.process?.kill());
 const batches = new Batches(dir, library, sourceCatalog);
 const catalogTags = new CatalogTags(dir, sourceCatalog);
 const webSourceGroups = new WebSourceGroups(dir);
+const episodeChecks = new EpisodeChecks(dir, {
+  snapshot: async () => profiles.decorate(await sourceCatalog({ action: "sources" })),
+  jobs: () => library.jobs,
+  detail: (sourceId, id) => sourceCatalog({ action: "detail", id, sourceId }),
+  apiFor: source => maccmsCategories.apiFor(source),
+});
+setInterval(() => void episodeChecks.tick(), 60000).unref();
 setInterval(() => {
   void batches.tick().catch(() => {});
   void library.pump(playback).catch(() => {});
@@ -298,6 +306,17 @@ async function handler(req, res) {
           return json(res, 200, webSourceGroups.update(a, sources));
         }
         return json(res, 405, { error: "Method not allowed" });
+      }
+      if (u.pathname === "/api/episode-checks") {
+        if (req.method === "POST") {
+          const a = await body(req);
+          if (a.action === "check") void episodeChecks.run();
+          else if (a.action === "seen") episodeChecks.seen(a);
+          else throw Error("Unsupported episode check action");
+        } else if (req.method !== "GET") return json(res, 405, { error: "Method not allowed" });
+        // With the Windows app closed, the last known list is still worth showing.
+        if (!episodeChecks.running) await episodeChecks.collect().catch(() => {});
+        return json(res, 200, episodeChecks.status());
       }
       if (u.pathname === "/api/source-profiles" && req.method === "POST") {
         const a = await body(req);

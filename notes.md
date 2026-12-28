@@ -187,3 +187,14 @@ Claude (working from a cloud workspace with write access to `E:\Scripts\HBHubX`,
 - **Going back:** `start-web-3.8.2.cmd` runs the previous one-window app and `start-web-two-windows.cmd` the older two-window app. The older binaries were not touched. The matching older source is branch `claude/project-thread-8ifz3k`.
 - **Checked:** type checks, i18n, `test:web` (32), `test:web:browser` (2), the home-controls browser test, and the Windows build. **Not checked:** the new exe has not been run on Windows, and no real source was tried.
 - **This PC's copy:** matched the one-window branch (apart from Windows line endings) before the update. The five changed `.github` files could not be copied here, and `CLAUDE.md` plus four `docs/investigations` files that upstream removed are still here. None of that affects the app.
+
+### Claude, December 28, 2026: new-episode check for saved shows
+
+- Jerry asked how to know when a saved show gets new episodes, or make the app check. Browse → **New episodes** now lists every saved show (favorites and completed downloads, from every source), with a "Check for new episodes now" button. Favorites has the same button. New counts also appear on the Browse tab, on Favorites and Discover cards, and on Library posters.
+- **Server:** `server/episode-checks.mjs`, `GET/POST /api/episode-checks` (`{action:"check"}`, `{action:"seen", sourceId, id, count?}`, `{action:"seen", all:true}`). Records are in `<data>/episode-checks.json`. It runs in full every 6 hours while the server is up. Each minute it also picks up newly saved shows.
+- MacCMS sites are asked directly (`ac=detail&ids=1,2,…`, 20 shows per request, through `network.mjs`), so their source doesn't have to be active. If the site can't be reached that way, or the source isn't MacCMS, the show is read through the native host, which only works while that source is active. Other-source shows are marked as waiting until then.
+- The first successful check of a show is only a baseline, so nothing is "new" at first. Downloads that stop before the latest episode are listed separately under "More episodes than you've downloaded". Opening a show, queueing its new episodes, or "Mark as seen" clears the count.
+- `countEpisodes` repeats the adapter's play-list choice (`parseEpisodes` in `subscription.rs`). A test compares the two, so it fails if an upstream update changes the adapter.
+- Favorites saved in the Original app tab are a separate list and aren't included. That app has its own refresh on its favorites page.
+- **Checked:** `test:web` (39), `test:web:browser` (2), and the page in Chrome with a mocked source host. **Not checked:** real sites from Jerry's PC.
+- Only `server/`, `web/`, `dist-web/` and `package.json` changed, so no new exe is needed. Branch `claude/project-thread-iqhd59`, on top of `claude/project-thread-42tbdv`.

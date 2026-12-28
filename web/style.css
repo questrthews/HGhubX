@@ -464,3 +464,5 @@ nav.subnav .active { background: #1d3a3a; border-color: #2f6b68; }
 .add-sources p { margin: 0; font-size: 13px; }
 .add-results { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 14px; }
 .add-results li.added strong { color: #6ee7b7; } .add-results li.failed strong { color: #fca5a5; } .add-results li.skipped strong { color: #cbd5e1; }
+
+.new-episodes { color: #7fe0c8; }

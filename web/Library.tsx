@@ -101,7 +101,7 @@ function TikLockPanel({ onError }: { onError: (e: unknown) => void }) {
   );
 }
 
-export default function Library({ Title, onError }: { Title: ComponentType<TitleProps>; onError: (e: unknown) => void }) {
+export default function Library({ Title, onError, newEpisodes }: { Title: ComponentType<TitleProps>; onError: (e: unknown) => void; newEpisodes: Map<string, number> }) {
   const [series, setSeries] = useState<Series[] | null>(null);
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState(() => stored("hghubx-library-sort", "recent", SORTS));
@@ -163,7 +163,7 @@ export default function Library({ Title, onError }: { Title: ComponentType<Title
             <article className="library-card" key={s.key}>
               <button className="library-poster" onClick={() => watchSeries(s)} aria-label={`Watch ${s.englishTitle || s.title}`}>
                 {s.thumbKey && <img src={`/api/thumbs/${s.thumbKey}.jpg`} alt="" loading="lazy" />}
-                <span className="library-badge">{total} ep</span>
+                <span className="library-badge">{total} ep{newEpisodes.has(s.key) && ` · ${newEpisodes.get(s.key)} new online`}</span>
                 {s.watched > 0 && <span className="library-progress" style={{ width: `${(s.watched / total) * 100}%` }} />}
               </button>
               <div className="library-meta">

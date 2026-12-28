@@ -12,6 +12,7 @@ import Sources from "./Sources";
 import { englishSourceName } from "../src/shared/model/sourceProfiles";
 import { glossaryTranslate } from "./glossary";
 import Library from "./Library";
+import Updates, { type EpisodeChecks, type Show } from "./Updates";
 import { PlaybackSources, sourceFor } from "./playback";
 import "./style.css";
 type Video = {
@@ -341,6 +342,7 @@ function App() {
     [playLoading, setPlayLoading] = useState(false),
     [jobs, setJobs] = useState<Job[]>([]),
     [offline, setOffline] = useState<Job | null>(null),
+    [checks, setChecks] = useState<EpisodeChecks | null>(null),
     [selection, setSelection] = useState<number[]>([]);
   // Endless scrolling for Discover, Favorites and Continue watching.
   const appendRef = useRef(false), moreRef = useRef<HTMLDivElement | null>(null);
@@ -405,6 +407,15 @@ function App() {
     setBlockTags(p.blockedTags.join(", "));
     setBlockCreators(p.blockedCreators.join(", "));
     setReady(true);
+    // A show from another source, picked on New episodes: the source has now been switched.
+    try {
+      const wanted = JSON.parse(sessionStorage.getItem("hghubx-open") || "null");
+      sessionStorage.removeItem("hghubx-open");
+      if (wanted?.sourceId === sourceScope) {
+        void api("/api/episode-checks", { action: "seen", sourceId: wanted.sourceId, id: wanted.id }).catch(() => {});
+        await open({ id: wanted.id, title: "" }, wanted.ep);
+      }
+    } catch { /* private mode */ }
   }
   useEffect(() => {
     bootstrap().catch(() => {});
@@ -542,7 +553,37 @@ function App() {
       alive = false;
     };
   }, [detail?.id, episode, quality]);
-  async function open(v: Video) {
+  // New episodes are found by the server; this keeps the counts on screen current.
+  const checking = !!checks?.running;
+  useEffect(() => {
+    if (!ready) return;
+    let alive = true;
+    const refresh = () => api<EpisodeChecks>("/api/episode-checks").then((v) => { if (alive && Array.isArray(v?.shows)) setChecks(v); }).catch(() => {});
+    void refresh();
+    const timer = setInterval(refresh, checking ? 1500 : 60000);
+    return () => { alive = false; clearInterval(timer); };
+  }, [ready, checking, tab]);
+  const newEpisodes = new Map((checks?.shows || []).filter((s) => s.newCount > 0).map((s) => [s.key, s.newCount]));
+  async function episodeChecks(input: object) {
+    try { setChecks(await api<EpisodeChecks>("/api/episode-checks", input)); } catch (e) { tell(e); }
+  }
+  async function openShow(show: Show) {
+    if (show.active) return open({ id: show.id, title: show.title }, show.newCount ? show.seen + 1 : undefined);
+    try {
+      await api("/api/sources", { action: "sourceActivate", id: show.sourceId });
+      sessionStorage.setItem("hghubx-open", JSON.stringify({ sourceId: show.sourceId, id: show.id, ep: show.newCount ? show.seen + 1 : undefined }));
+      location.reload();
+    } catch (e) { tell(e); }
+  }
+  async function downloadNew(show: Show, episodes: number[]) {
+    try {
+      for (const ep of episodes) await api("/api/downloads", { id: show.id, ep, title: show.title, quality: "auto" });
+      setNotice(`${episodes.length} episode(s) added to the download queue`);
+      await episodeChecks({ action: "seen", sourceId: show.sourceId, id: show.id });
+    } catch (e) { tell(e); }
+    setJobs(await api<Job[]>("/api/downloads").catch(() => jobs));
+  }
+  async function open(v: Video, ep?: number) {
     setError("");
     setOffline(null);
     try {
@@ -552,8 +593,10 @@ function App() {
       setStream("");
       setContinuePlayback(false);
       setSelection([]);
-      setEpisode(latest.history.find((h) => h.id === v.id)?.ep || 1);
+      setEpisode(ep || latest.history.find((h) => h.id === v.id)?.ep || 1);
       setDetail(d);
+      if (checks?.shows.some((s) => s.key === `${sourceScope}:${v.id}` && s.newCount))
+        void episodeChecks({ action: "seen", sourceId: sourceScope, id: v.id, count: d.episodes?.length });
     } catch (e) {
       tell(e);
     }
@@ -823,7 +866,7 @@ function App() {
           const pending = queue.length + subtitlePending;
           const groups: { key: string; label: string; views: [string, string][] }[] = [
             { key: "library", label: "Library", views: [["library", "Library"]] },
-            { key: "browse", label: "Browse", views: [["browse", "Discover"], ["favorites", "Favorites"], ["history", "Continue watching"]] },
+            { key: "browse", label: checks?.newShows ? `Browse (${checks.newShows} new)` : "Browse", views: [["browse", "Discover"], ["favorites", "Favorites"], ["updates", checks?.newShows ? `New episodes (${checks.newShows})` : "New episodes"], ["history", "Continue watching"]] },
             { key: "downloads", label: pending ? `Downloads (${pending})` : "Downloads", views: [
               ["queue", queue.length ? `Downloading (${queue.length})` : "Downloading"],
               ["subtitles", subtitlePending ? `Subtitles (${subtitlePending})` : "Subtitles"],
@@ -1044,6 +1087,7 @@ function App() {
           )}
           {["browse", "favorites", "history"].includes(tab) && !detail && (
             <>
+              {tab === "favorites" && <button disabled={!shared.favs.length} onClick={() => { setTab("updates"); void episodeChecks({ action: "check" }); }}>Check for new episodes</button>}
               {tab === "favorites" && <button disabled={!shared.favs.length} onClick={() => startBatch(true)}>Download all saved titles</button>}
               <div className="toolbar">
                 <h1>
@@ -1209,6 +1253,7 @@ function App() {
                           )}
                           <div>
                             <Text as="h2" text={v.title} />
+                            {newEpisodes.has(`${sourceScope}:${v.id}`) && <strong className="new-episodes">{newEpisodes.get(`${sourceScope}:${v.id}`)} new</strong>}
                             <p className="muted">
                               {v.episode_count || v.total_episodes || 1}{" "}
                               episodes · <Text text={v.author?.name || "HGhubX"} />
@@ -1314,7 +1359,10 @@ function App() {
               })}
             </>
           )}
-          {tab === "library" && <Library Title={Text} onError={tell} />}
+          {tab === "updates" && !detail && <Updates Title={Text} checks={checks} onOpen={openShow} onDownload={downloadNew}
+            onCheck={() => void episodeChecks({ action: "check" })}
+            onSeen={(show) => void episodeChecks(show ? { action: "seen", sourceId: show.sourceId, id: show.id } : { action: "seen", all: true })} />}
+          {tab === "library" && <Library Title={Text} onError={tell} newEpisodes={newEpisodes} />}
           {tab === "downloads" && (
             <>
               <h1>Downloads</h1>
