@@ -100,14 +100,15 @@ export class MediaFolder {
     job.exportedSubtitleAt=job.subtitles?.completedAt || 1;
     this.library.save();
   }
-  async tick(subtitleActive) {
+  async tick(subtitlesReading = []) {
     if(this.active)return;
-    const job=this.library.jobs.find(j=>j.status==="complete" && j.key!==subtitleActive && (!j.storageError || (j.mediaTitleRetryAt || Infinity) <= Date.now()) &&
+    const job=this.library.jobs.find(j=>j.status==="complete" && !subtitlesReading.includes(j.key) && (!j.storageError || (j.mediaTitleRetryAt || Infinity) <= Date.now()) &&
       (j.mediaNeedsCleanup || !j.media || !j.mediaTitle || !samePath(j.media.root, this.root) || (j.subtitles?.status==="complete" && j.exportedSubtitleAt !== (j.subtitles.completedAt || 1))
         || (j.mediaTitleProvisional && (j.mediaTitleRetryAt || 0) <= Date.now())));
     if(!job)return;
     this.active=job.key;job.organizing=true;
     let staged=null;
+    const lastError=job.storageError;
     try {
       const old=mediaPath(job), input=old || path.join(this.library.dir,job.key,"video.mp4");
       let title;
@@ -153,6 +154,7 @@ export class MediaFolder {
         job.mediaTitle = title;
         job.mediaPrevious=previous || null; job.mediaNeedsCleanup=true;
         job.media={root:this.root,relative:path.relative(this.root,target)};
+        this.library.log?.("files", "info", "Moved to the media folder", { job, detail: path.dirname(target) });
         this.library.save(); // Persist the new canonical path before removing the verified original.
         await this.sidecars(job);
       } else {
@@ -186,7 +188,7 @@ export class MediaFolder {
         delete job.mediaNeedsCleanup;delete job.mediaPrevious;
       }
       delete job.storageError;
-    } catch(e) {job.storageError=e.message;if(staged && fs.existsSync(staged))await fs.promises.unlink(staged).catch(()=>{});}
+    } catch(e) {if(e.message!==lastError)this.library.log?.("files","error","Could not move the video to the media folder",{job,detail:e.message});job.storageError=e.message;if(staged && fs.existsSync(staged))await fs.promises.unlink(staged).catch(()=>{});}
     finally {delete job.organizing;this.active=null;this.library.save();}
   }
 }

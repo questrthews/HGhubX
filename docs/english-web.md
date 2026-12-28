@@ -80,6 +80,13 @@ The pinned dependency list now includes `rapidocr==3.10.1`; rerun the existing p
 
 This update was compiled and checked without opening user media or taking desktop control. Playback and OCR quality testing are left to the user as requested. Restart the launcher, refresh Safari, and choose **Create English subtitles** or **Rebuild English subtitles**.
 
+### Subtitle speed
+
+- Run `setup-graphics-card.cmd` once to let speech recognition use the NVIDIA card in this PC. It installs cuBLAS and cuDNN from pypi.org into `runtime.local/whisper` (about 1.3 GB to download), then tests the card and the translation servers. Without it, or if the card fails, recognition uses the processor. `HGHUB_WHISPER_DEVICE` can be `auto` (default), `cuda` or `cpu`.
+- Speech and on-screen text are read at the same time. While one episode is being translated, up to three following episodes are read ahead.
+- `HGHUB_TRANSLATION_HELPERS` is a comma-separated list of extra Ollama servers. A helper is used only if it has exactly the model in `HGHUB_TRANSLATION_MODEL`, so quality doesn't depend on which server was free. A helper that stops answering hands its line back and is tried again after a minute. **Settings** shows the state of each helper.
+- `subtitle-timings.cmd` prints how long each step took for recent episodes, without names or subtitle text.
+
 ### Automatic subtitles and the media folder
 
 Generated English subtitles are optional and off by default. Use **Create English subtitles** on an episode, or enable **Automatically create English subtitles for new downloads** under **Settings → Storage**. The setting also applies to episodes added by series and saved-title batches. Turning it off pauses pending automatic subtitle work until the setting is enabled again. Explicit subtitle requests and the current subtitle job can finish. Existing subtitles remain playable. Burned-in captions and embedded text tracks remain available in the download.

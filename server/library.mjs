@@ -17,6 +17,7 @@ export class Library {
       fetchResource = request,
       fetchToFile,
       automaticSubtitles = () => false,
+      log = () => {},
     } = {},
   ) {
     this.dir = dir;
@@ -31,6 +32,8 @@ export class Library {
     this.fetchResource = fetchResource;
     this.fetchToFile = fetchToFile;
     this.automaticSubtitles = automaticSubtitles;
+    this.log = log;
+    this.paused = false;
     this.jobs = [];
     this.active = null;
     try {
@@ -41,6 +44,8 @@ export class Library {
       if (["downloading", "converting"].includes(j.status)) {
         j.status = "failed";
         j.error = "Server restarted; retry this download";
+        j.ended = Date.now();
+        this.log("downloads", "error", "Download interrupted because HGhubX was closed", { job: j });
       }
     this.save();
   }
@@ -128,7 +133,9 @@ export class Library {
     if (!j) throw Error("Download not found");
     if (j.status === "complete")
       throw Error("Use delete for completed downloads");
+    if (j.status !== "cancelled") this.log("downloads", "info", "Download cancelled", { job: j });
     j.status = "cancelled";
+    j.ended = Date.now();
     if (this.active?.key === key) {
       this.active.controller.abort();
       this.active.process?.kill();
@@ -136,18 +143,44 @@ export class Library {
       fs.rmSync(path.join(this.dir, key), { recursive: true, force: true });
     this.save();
   }
+  // Puts waiting downloads ahead of the others, or behind them. The list order is the download order.
+  move(jobs, where) {
+    if (!jobs.length) return;
+    const moving = new Set(jobs);
+    const rest = this.jobs.filter((j) => !moving.has(j));
+    const first = rest.findIndex((j) => j.status === "queued");
+    rest.splice(where === "next" && first >= 0 ? first : rest.length, 0, ...jobs);
+    this.jobs = rest;
+    this.save();
+  }
+  // Queues a failed or cancelled download again. False while its last attempt is still stopping.
+  retry(j) {
+    if (this.active?.key === j.key) return false;
+    this.jobs = this.jobs.filter((x) => x !== j);
+    const existing = this.jobs.some((x) => x.sourceId === j.sourceId && x.id === j.id && x.ep === j.ep && !["failed", "cancelled"].includes(x.status));
+    if (!existing) {
+      for (const k of ["error", "started", "ended", "transcoded", "preservedSubtitleTracks"]) delete j[k];
+      Object.assign(j, { status: "queued", bytes: 0, progress: 0, retried: Date.now() });
+      if (this.automaticSubtitles()) j.subtitles ||= { status: "waiting-download" };
+      this.jobs.push(j);
+      this.log("downloads", "info", "Download queued again", { job: j });
+    }
+    this.save();
+    return true;
+  }
   remove(key) {
     if (this.active?.key === key)
       throw Error("Cancel and wait before deleting");
     const job=this.jobs.find(j=>j.key===key), media=job && mediaPath(job);
     if(media)for(const file of [media,media.slice(0,-4)+".eng.srt",media.slice(0,-4)+".eng.vtt"])if(fs.existsSync(file))fs.unlinkSync(file);
+    if (job?.status === "complete") this.log("files", "info", "Downloaded video deleted", { job });
     this.jobs = this.jobs.filter((j) => j.key !== key);
     fs.rmSync(path.join(this.dir, key), { recursive: true, force: true });
     fs.rmSync(path.join(this.dir, "thumbs", `${key}.jpg`), { force: true });
     this.save();
   }
   async pump(getPlayback) {
-    if (this.active) return;
+    if (this.active || this.paused) return;
     const j = this.jobs.find((j) => j.status === "queued");
     if (!j) return;
     this.active = { key: j.key, controller: new AbortController() };
@@ -156,6 +189,7 @@ export class Library {
     fs.mkdirSync(dir, { recursive: true });
     try {
       j.status = "downloading";
+      j.started = Date.now();
       this.save();
       const info = await getPlayback(j.id, j.ep, j.sourceId);
       const ranked = (info.qualities || [])
@@ -349,10 +383,13 @@ export class Library {
       j.completed = Date.now();
       j.progress = 100;
       j.bytes = fs.statSync(path.join(dir, "video.mp4")).size;
+      this.log("downloads", "done", "Downloaded", { job: j, startedAt: j.started, ms: j.completed - j.started, bytes: j.bytes });
     } catch (e) {
       if (j.status !== "cancelled") {
         j.status = "failed";
         j.error = e.message;
+        j.ended = Date.now();
+        this.log("downloads", "error", "Download failed", { job: j, detail: e.message, startedAt: j.started, ms: j.ended - j.started });
       }
       fs.rmSync(dir, { recursive: true, force: true });
     } finally {

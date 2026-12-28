@@ -41,7 +41,7 @@ async function main() {
     fs.unlinkSync(lock);
   };
   const interrupt = () => {
-    worker?.process?.kill();
+    worker?.kill();
     process.exit(130);
   };
   process.once("exit", release);

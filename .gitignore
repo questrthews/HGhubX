@@ -39,3 +39,4 @@ AGENTS.local.md
 # Local household web build and settings
 dist-web/
 runtime.local/
+__pycache__/

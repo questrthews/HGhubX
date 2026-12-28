@@ -163,3 +163,65 @@ test("the recognition limit follows the video length", () => {
   assert.equal(recognitionLimit(0), 4 * 3600000);
   assert.equal(recognitionLimit(36000), 4 * 3600000);
 });
+
+// Answers like Ollama, slowly enough for the next episode to be read meanwhile.
+const slowTranslator = (delay = 60) => ({
+  lanes: [{}, {}],
+  status: () => ({ configured: true }),
+  storyContext: async () => "Notes",
+  reconcileSubtitle: async () => { await new Promise(resolve => setTimeout(resolve, delay)); return "How are you?"; },
+  polishScene: async lines => lines.map(line => ({ id: line.id, translation: line.english })),
+});
+
+test("the next episode is read while the current one is translated, and only once", { skip }, async t => {
+  const { library, subtitles, runs } = setup(t, { jobs: [episode(1), episode(2), episode(3)], transcribe: speech, translator: slowTranslator(300) });
+  const work = subtitles.tick();
+  await until(() => runs() === 3);
+  assert.equal(library.jobs[0].subtitles.status, "reconciling");
+  assert.equal(library.jobs[1].subtitles.status, "queued");
+  await work;
+  await subtitles.tick();
+  await subtitles.tick();
+  assert.deepEqual(library.jobs.map(j => j.subtitles.status), ["complete", "complete", "complete"]);
+  assert.equal(runs(), 3);
+  assert.ok(library.jobs[1].subtitles.steps.some(entry => entry.step === "transcribing" && entry.ms >= 0));
+  assert.ok(library.jobs[1].subtitles.steps.every(entry => entry.ms >= 0));
+});
+
+test("removing, pausing or releasing an episode that is being read ahead stops the reading", { skip }, async t => {
+  const { root, library, subtitles, runs } = setup(t, { jobs: [episode(1), episode(2)],
+    transcribe: `if [ -e "${"$"}{0%/*}/slow" ]; then exec sleep 30; fi; ${speech}`, translator: slowTranslator(1500) });
+  const work = subtitles.tick();
+  await until(() => runs() === 1);
+  fs.writeFileSync(path.join(root, "slow"), "");
+  await until(() => runs() === 2);
+  assert.deepEqual(subtitles.busy(), ["aaaa-1", "aaaa-2"]);
+  await subtitles.release("aaaa-2");
+  assert.deepEqual(subtitles.busy(), ["aaaa-1"]);
+  assert.equal(subtitles.children.size, 0);
+  assert.equal(library.jobs[1].subtitles.status, "queued");
+  await subtitles.stop();
+  await work;
+  assert.deepEqual(subtitles.busy(), []);
+});
+
+test("an episode whose turn comes while it is still being read waits for that reading", { skip }, async t => {
+  const { root, library, subtitles, runs } = setup(t, { jobs: [episode(1), episode(2)],
+    transcribe: `if [ -e "${"$"}{0%/*}/slow" ]; then sleep 1; fi; ${speech}`, translator: slowTranslator(100) });
+  const work = subtitles.tick();
+  await until(() => runs() === 1);
+  fs.writeFileSync(path.join(root, "slow"), "");
+  await work;
+  await subtitles.tick();
+  assert.equal(library.jobs[1].subtitles.status, "complete");
+  assert.equal(runs(), 2);
+});
+
+test("a crash in the graphics libraries falls back to the processor", { skip }, async t => {
+  const { library, subtitles, runs } = setup(t, { jobs: [episode(1), episode(2)],
+    transcribe: `case "$*" in *"--device cpu"*) ${speech};; *) exit 9;; esac`, translator: slowTranslator(1) });
+  await subtitles.tick();
+  await subtitles.tick();
+  assert.deepEqual(library.jobs.map(j => j.subtitles.status), ["complete", "complete"]);
+  assert.equal(runs(), 3);
+});

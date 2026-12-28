@@ -236,3 +236,28 @@ Claude (working from a cloud workspace with write access to `E:\Scripts\HBHubX`,
 - **Playback cookies:** 3.10.0 captures a source's cookies while it answers a play request and marks the media address with `#hg-media-...`. The web bridge's `play` action now goes through `media_session::playback` too. Don't strip that ending, and match file extensions with `(?:[?#]|$)`.
 - **Installed at** `runtime.local\native\3.10.0-one-window`, selected in `runtime.local\settings.cmd`. **Going back:** close the app and run `start-web-3.9.3.cmd`.
 - **Checked:** type check, `test:web` (52), `test:web:browser` (2), home controls test, and the Windows release build. **Not checked:** the new exe on Windows, or real sources.
+
+### Claude, December 28, 2026: queue controls and the Activity page
+
+- Jerry asked for fully manageable queues, and a place on screen that shows what happened and when.
+- **Queues** (`web/Queues.tsx`, `server/queues.mjs`, `GET/POST /api/queue` with `{queue, action, keys | show | all}`):
+  - Downloads: pause/resume, download next, move to the end, cancel an episode, a show or everything, retry one or all failed, clear the failed list. Pausing lets the episode in progress finish, because direct MP4 downloads can't resume. Retry now reuses the same entry instead of adding a second one.
+  - Subtitles: pause/resume, do next, move to the end, retry failed, remove. Pausing stops the episode in progress and puts it back at the front; finished steps are kept.
+  - Batches: stop, continue, do next, try unreadable titles again, remove. Cancelling a show also takes it out of a batch that is still adding it, and "Cancel everything" stops all batches.
+  - Pause is remembered across restarts in `<data>/queue-settings.json`.
+- **Activity** (new main tab, `web/Activity.tsx`, `server/activity.mjs`, `GET/DELETE /api/activity`): what is running now, for how long, and a rough time for what's waiting; below it a history with times, filters and "Problems only". Stored in `<data>/activity.jsonl`, latest 5,000 events or so. It starts empty: nothing from before this version is known.
+- To record something new, call `library.log(area, level, text, {job, detail, ...})`, or `activity.add` in `index.mjs`. Level `done` with `ms` feeds the time estimates, so use it only for one finished episode.
+- **Subtitle step times** are on the job: `subtitles.steps = [{step, at, ms}]`, set with `step()`, or `startStep()`/`endStep()` for steps that overlap. The next episode comes from `Subtitles.waiting()`.
+- **Checked:** `test:web` (59, with new `server/queues.test.mjs`), `test:web:browser` (2), and the pages in Chromium with sample shows and a stand-in recognizer. **Not checked:** real downloads, Whisper or Ollama on Jerry's PC.
+- Only `server/`, `web/`, `dist-web/`, `package.json` and `notes.md` changed, so no new exe. Branch `claude/project-thread-hoyieq`, on top of `claude/project-thread-42tbdv`.
+
+### Claude, December 28, 2026: faster subtitles
+
+- Jerry asked why subtitles are slow (about 3 in the time 100 episodes downloaded) and why his graphics cards aren't used. Speech recognition was fixed to the processor, steps ran strictly one after another, and only one Ollama server got one line at a time.
+- **Privacy:** Jerry doesn't want Claude looking in the downloads folder. Use `subtitle-timings.cmd` (`scripts/subtitle-timings.mjs`), which prints step times only, and let him share the output.
+- **Speech on the graphics card:** `scripts/transcribe.py --device auto|cuda|cpu`. `auto` uses the card only when the libraries from `setup-graphics-card.cmd` are installed (`scripts/graphics_libraries.py`), because cuDNN kills the process when its files are missing. Errors fall back to the processor. A crash (exit code other than 1) switches to the processor until restart. The transcript records `device`.
+- **Overlap:** `Subtitles.recognize()` runs Whisper and OCR together and only writes the cache files. `readAhead()` runs it for the next episodes while one is translated. `this.ahead` is that episode; its status stays "queued". `busy()` lists files that must not be moved, `release(key)` stops work on one, `stop()` stops both.
+- **Several Ollama servers:** `HGHUB_TRANSLATION_HELPERS` (`server/translation.mjs`, lanes). A helper needs the same model as the main server. Lines, story passages and scenes are sent in parallel, one per server.
+- Prompts, models and the amount of on-screen text that is read are unchanged. The story notes now come first in each line's request, so the server can reuse them.
+- **Checked:** `test:web` (65), `test:web:browser` (2), with stand-ins for Whisper, OCR and Ollama. **Not checked:** real Whisper on the 5090, the setup script on Windows, or real speed.
+- Branch `claude/project-thread-wdzqah`, on top of `claude/project-thread-hoyieq`.
