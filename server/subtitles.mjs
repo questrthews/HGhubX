@@ -3,7 +3,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { extractEmbedded } from "./embedded-subtitles.mjs";
+import { extractEmbedded, probeMedia } from "./embedded-subtitles.mjs";
 import { isEnglishSubtitle } from "./translation.mjs";
 import { prepareScript, scriptGroups } from "./script-layout.mjs";
 import { subtitleEvidence } from "./subtitle-evidence.mjs";
@@ -11,6 +11,12 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const subtitleVersion = 7;
 const ocrVersion = 2;
 const running = ["queued", "transcribing", "reading-subtitles", "reconciling", "translating", "reading-embedded", "polishing", "reading-story"];
+// Finished without subtitles because there is nothing to subtitle. Not an error, and not part of the queue.
+const noSpeech = "no-speech";
+const noSpeechFailure = /^No (speech or selectable subtitles were|usable speech or selectable subtitle cues were) detected/;
+const maxRecognitionMs = 4 * 3600000;
+// One stuck file must not hold the queue for hours, so the limit follows the length of the video.
+export const recognitionLimit = seconds => seconds > 0 ? Math.min(maxRecognitionMs, (30 * 60 + seconds * 8) * 1000) : maxRecognitionMs;
 const stamp = n => {
   const ms = Math.max(0, Math.round(n * 1000));
   return `${String(Math.floor(ms / 3600000)).padStart(2,"0")}:${String(Math.floor(ms / 60000) % 60).padStart(2,"0")}:${String(Math.floor(ms / 1000) % 60).padStart(2,"0")}.${String(ms % 1000).padStart(3,"0")}`;
@@ -34,6 +40,8 @@ export class Subtitles {
     this.translator = translator;
     this.env = env;
     this.active = null;
+    this.work = null;
+    this.controller = null;
     this.contextFile = path.join(path.dirname(library.dir), "subtitle-context.json");
     this.contextResets = {};
     try { this.contextResets = readJson(this.contextFile) || {}; }
@@ -43,6 +51,10 @@ export class Subtitles {
     this.python = env.HGHUB_WHISPER_PYTHON || path.join(root,"runtime.local","whisper", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
     for (const job of library.jobs) {
       if (running.includes(job.subtitles?.status)) job.subtitles.status = "queued";
+      // Older versions recorded a video without speech as a failure that no retry could fix.
+      if (job.subtitles?.status === "failed" && noSpeechFailure.test(job.subtitles.error || "")) {
+        job.subtitles = { status: noSpeech, completedAt: Date.now() };
+      }
     }
     this.syncAutomatic();
   }
@@ -99,34 +111,78 @@ export class Subtitles {
   }
 
   queue(job, regenerate) {
-    if (job.subtitles?.status === "complete" && !regenerate) return job;
-    if (job.key === this.active || running.includes(job.subtitles?.status)) {
-      job.subtitles.manual = true;
+    const current = job.subtitles;
+    if (current?.status === "complete" && !regenerate) return job;
+    const stopping = job.key === this.active && this.controller?.signal.aborted;
+    if (current && !stopping && (job.key === this.active || running.includes(current.status))) {
+      current.manual = true;
     } else {
-      job.subtitles = {status:job.status === "complete" ? "queued" : "waiting-download", done:0, manual:true};
+      job.subtitles = this.queued(job, job.status === "complete" ? "queued" : "waiting-download");
     }
   }
 
-  run(script, args) {
+  // Finished subtitles stay on disk until a rebuild replaces them, so remember them in case it is removed.
+  queued(job, status) {
+    const old = job.subtitles;
+    const previous = old?.status === "complete" ? old : old?.previous;
+    return { status, done: 0, manual: true, ...(old?.status === noSpeech && { recheck: true }), ...(previous && { previous }) };
+  }
+
+  // Takes episodes out of the queue, stopping the one in progress. The videos are not touched.
+  async remove(jobs) {
+    let stopped = false;
+    for (const job of jobs) {
+      if (!job.subtitles || job.subtitles.status === "complete") continue;
+      if (job.key === this.active) stopped = true;
+      const previous = job.subtitles.previous;
+      if (previous) job.subtitles = previous;
+      else delete job.subtitles;
+    }
+    this.library.save();
+    if (stopped) await this.stop();
+  }
+
+  removeQueued(onlyFailed = false) {
+    return this.remove(this.library.jobs.filter(job => job.subtitles && job.subtitles.status !== noSpeech &&
+      (!onlyFailed || job.subtitles.status === "failed")));
+  }
+
+  // Resolves once the worker has let go of the files.
+  async stop() {
+    this.controller?.abort();
+    await this.work;
+  }
+
+  run(script, args, { signal, limit = maxRecognitionMs } = {}) {
     return new Promise((resolve, reject) => {
+      if (signal?.aborted) return reject(Error("Cancelled"));
       const child = spawn(this.python,[path.join(root,"scripts",script),...args],{windowsHide:true,stdio:"ignore"});
       this.process = child;
-      const timeout = setTimeout(() => {
-        child.kill(); reject(Error("Recognition timed out; retry subtitles."));
-      },4 * 3600000);
-      child.on("error",() => {clearTimeout(timeout);reject(Error("Could not start local recognition."));});
+      let timedOut = false;
+      const kill = () => child.kill();
+      const timeout = setTimeout(() => { timedOut = true; kill(); }, limit);
+      const settle = () => {clearTimeout(timeout);signal?.removeEventListener("abort",kill);};
+      signal?.addEventListener("abort",kill,{once:true});
+      child.on("error",() => {settle();reject(Error("Could not start local recognition."));});
       child.on("exit",code => {
-        clearTimeout(timeout);
-        code === 0 ? resolve() : reject(Error("Local recognition failed. Check installed speech/OCR dependencies and the media tracks."));
+        settle();
+        if (timedOut) reject(Object.assign(Error("Recognition took too long and was stopped. Retry subtitles, or remove this episode from the queue."), {code:"RECOGNITION_TIMEOUT"}));
+        else if (code === 0) resolve();
+        else reject(Error("Local recognition failed. Check installed speech/OCR dependencies and the media tracks."));
       });
     });
   }
-  async tick({ captionRegion, previewSeconds } = {}) {
+  async tick(options) {
     this.syncAutomatic();
-    if (this.active) return;
+    let dropped = false;
     for(const j of this.library.jobs) {
-      if(j.status === "complete" && j.subtitles?.status === "waiting-download") j.subtitles.status = "queued";
+      if (j.subtitles?.status !== "waiting-download") continue;
+      if (j.status === "complete") j.subtitles.status = "queued";
+      // Retrying a download creates a new entry, so this one would wait forever.
+      else if (["failed", "cancelled"].includes(j.status)) { delete j.subtitles; dropped = true; }
     }
+    if (dropped) this.library.save();
+    if (this.active) return;
     const ready = this.library.jobs.filter(j => j.status === "complete" && !j.organizing && j.subtitles?.status === "queued");
     const first = ready[0];
     if (!first) return;
@@ -136,56 +192,78 @@ export class Subtitles {
       first,
     );
     this.active = job.key;
-    delete job.subtitles.rebuildContext;
+    this.controller = new AbortController();
+    this.work = this.generate(job, this.controller.signal, options);
+    await this.work;
+  }
+
+  async generate(job, signal, { captionRegion, previewSeconds } = {}) {
+    // Removing the job from the queue replaces job.subtitles; this worker then only holds the old record.
+    const state = job.subtitles;
+    delete state.rebuildContext;
     const contextReset = this.contextResets[this.contextKey(job.id, job.sourceId)];
-    job.subtitles.pipelineVersion = subtitleVersion;
-    job.subtitles.retryRevision = 1;
+    state.pipelineVersion = subtitleVersion;
+    state.retryRevision = 1;
     const dir = path.join(this.library.dir, job.key);
     const transcript = path.join(dir,"transcript.json"), optical = path.join(dir,"ocr.json");
     const embeddedFile=path.join(dir,"embedded.json");
-    const checkpoint = path.join(dir,"reconciled.json"), input = this.library.videoFile ? this.library.videoFile(job) : path.join(dir,"video.mp4");
-    const exists = () => this.library.jobs.includes(job) && fs.existsSync(input);
+    const checkpoint = path.join(dir,"reconciled.json");
+    let input = "";
+    const exists = () => !signal.aborted && this.library.jobs.includes(job) && fs.existsSync(input);
+    const finishWithoutSpeech = () => {
+      for (const key of ["error", "previous", "recheck", "total"]) delete state[key];
+      state.status = noSpeech;
+      state.completedAt = Date.now();
+    };
     try {
+      input = this.library.videoFile ? this.library.videoFile(job) : path.join(dir,"video.mp4");
       if (!fs.existsSync(this.python)) throw Error("Install the local OCR and Whisper dependencies, then retry subtitles.");
       if (!this.translator.status().configured) throw Error("Configure Ollama translation, then retry subtitles.");
       const warnings = [];
       let speech = {segments:[]}, ocr = {segments:[]};
       let embedded = {segments:[]};
       if (captionRegion) {
-        job.subtitles.status = "reading-subtitles"; this.library.save();
+        state.status = "reading-subtitles"; this.library.save();
         if (!fs.existsSync(optical)) {
           const args = [input, optical, "--region", ...captionRegion.map(String)];
           if (previewSeconds) args.push("--seconds", String(previewSeconds));
-          await this.run("subtitle_ocr.py", args);
+          await this.run("subtitle_ocr.py", args, { signal });
         }
         ocr = readJson(optical);
       } else {
-        job.subtitles.status="reading-embedded";this.library.save();
-        if(!fs.existsSync(embeddedFile))saveJson(embeddedFile,await extractEmbedded(input,{ffmpeg:this.library.ffmpeg,ffprobe:this.library.ffprobe,onProcess:child=>{this.process=child;}}));
+        state.status="reading-embedded";this.library.save();
+        if(!fs.existsSync(embeddedFile))saveJson(embeddedFile,await extractEmbedded(input,{ffmpeg:this.library.ffmpeg,ffprobe:this.library.ffprobe,signal,onProcess:child=>{this.process=child;}}));
         embedded=readJson(embeddedFile);
         if(embedded.unsupportedTracks)warnings.push("Some embedded subtitle tracks are images and cannot be extracted as text.");
-        job.subtitles.status = "transcribing"; this.library.save();
+        const media = await probeMedia(input,{ffprobe:this.library.ffprobe,signal,onProcess:child=>{this.process=child;}});
+        if (!exists()) return;
+        const limit = recognitionLimit(media.duration);
+        state.status = "transcribing"; this.library.save();
+        if (state.recheck) { fs.rmSync(transcript,{force:true}); delete state.recheck; }
         try {
-          if (!fs.existsSync(transcript)) await this.run("transcribe.py",[input,transcript,"--model",this.env.HGHUB_WHISPER_MODEL || "small","--cache",path.join(root,"runtime.local","whisper-models")]);
+          // Whisper reports an error for a file with no sound, which is really a video without speech.
+          if (!media.audio) saveJson(transcript,{segments:[]});
+          else if (!fs.existsSync(transcript)) await this.run("transcribe.py",[input,transcript,"--model",this.env.HGHUB_WHISPER_MODEL || "small","--cache",path.join(root,"runtime.local","whisper-models")],{signal,limit});
           speech = readJson(transcript);
-        } catch {
+        } catch (error) {
           if (!exists()) return;
+          if (!embedded.segments.length && error.code === "RECOGNITION_TIMEOUT") throw error;
           if (!embedded.segments.length) throw Error("Speech recognition failed. Check the local Whisper installation and retry subtitles.");
           warnings.push("Speech recognition failed; using the selectable subtitle track.");
         }
         if (!exists()) return;
         if (!Array.isArray(speech.segments)) throw Error("Invalid speech recognition output.");
         if (!speech.segments.length && !embedded.segments.length) {
-          throw Error("No speech or selectable subtitles were detected. OCR only verifies existing cues.");
+          return finishWithoutSpeech();
         }
-        job.subtitles.status = "reading-subtitles"; this.library.save();
+        state.status = "reading-subtitles"; this.library.save();
         try {
           if (fs.existsSync(optical)) {
             try { ocr = readJson(optical); } catch { /* Rebuild an unreadable OCR cache. */ }
           }
           if (ocr.version !== ocrVersion) {
             ocr = {segments:[]};
-            await this.run("subtitle_ocr.py",[input,optical]);
+            await this.run("subtitle_ocr.py",[input,optical],{signal,limit});
             ocr = readJson(optical);
             if (ocr.version !== ocrVersion) {
               ocr = {segments:[]};
@@ -204,7 +282,8 @@ export class Subtitles {
             && cue.end > cue.start && typeof cue.text === "string" && cue.text.trim())
           .map(cue => ({...cue, source: "ocr"}))
         : subtitleEvidence(speech,ocr,embedded));
-      if (!cues.length) throw Error(captionRegion ? "No captions found in the selected region." : "No usable speech or selectable subtitle cues were detected.");
+      if (!cues.length && captionRegion) throw Error("No captions found in the selected region.");
+      if (!cues.length) return finishWithoutSpeech();
       let priorContinuity="";
       const prior=this.library.jobs.filter(j=>j.key!==job.key && j.id===job.id && (j.sourceId || "legacy")===(job.sourceId || "legacy") && j.ep<job.ep && j.subtitles?.status==="complete" && j.subtitles.version===subtitleVersion && j.subtitles.contextReset===contextReset).sort((a,b)=>b.ep-a.ep)[0];
       if(prior) {
@@ -217,12 +296,12 @@ export class Subtitles {
         const old = readJson(checkpoint);
         if(old.version === subtitleVersion && old.fingerprint === fingerprint && old.cues?.length === cues.length) data = old;
       }
-      job.subtitles.total = data.cues.length * 2;
-      job.subtitles.warnings = warnings;
-      job.subtitles.evidence = {speech:speech.segments.length,ocr:ocr.segments.length,embedded:embedded.segments.length};
+      state.total = data.cues.length * 2;
+      state.warnings = warnings;
+      state.evidence = {speech:speech.segments.length,ocr:ocr.segments.length,embedded:embedded.segments.length};
       if(typeof data.storyContext !== "string") {
-        job.subtitles.status="reading-story";this.library.save();
-        data.storyContext=await this.translator.storyContext(data.cues,priorContinuity);
+        state.status="reading-story";this.library.save();
+        data.storyContext=await this.translator.storyContext(data.cues,priorContinuity,signal);
         if(!exists())return;
         saveJson(checkpoint,data);
       }
@@ -233,13 +312,13 @@ export class Subtitles {
       for (let i=0;i<data.cues.length;i++) {
         if (!exists()) return;
         const cue=data.cues[i];
-        job.subtitles.status="reconciling";this.library.save();
+        state.status="reconciling";this.library.save();
         if(!isEnglishSubtitle(cue.draft)) {
           if(cue.noise.forceOmit)cue.draft="[no dialogue]";
           else {
             const {english,draft,polished,...evidence}=cue;
             try {
-              cue.draft = await this.translator.reconcileSubtitle({...evidence, storyContext:data.storyContext, sceneContext:sceneFor.get(cue.id)});
+              cue.draft = await this.translator.reconcileSubtitle({...evidence, storyContext:data.storyContext, sceneContext:sceneFor.get(cue.id)}, signal);
             } catch (error) {
               if (!["SUBTITLE_NOT_ENGLISH", "TRANSLATION_INVALID_OUTPUT"].includes(error.code)) throw error;
               cue.draft = "[unclear]";
@@ -250,7 +329,7 @@ export class Subtitles {
           if(!exists())return;
           saveJson(checkpoint,data);
         }
-        job.subtitles.done=i+1;this.library.save();
+        state.done=i+1;this.library.save();
       }
       const polishedScenes=scriptGroups(data.cues.map(c=>({id:c.id,english:c.draft,sourceText:c.draft === "[unclear]" ? "" : c.text,noise:c.noise})),{maxItems:12,maxCharacters:4800});
       let completed=0;
@@ -259,12 +338,12 @@ export class Subtitles {
         if(!exists())return;
         const scene=polishedScenes[i];
         if(!scene.every(l=>byId.get(l.id).polished && isEnglishSubtitle(byId.get(l.id).english))) {
-          job.subtitles.status="polishing";this.library.save();
+          state.status="polishing";this.library.save();
           const previous=polishedScenes[i-1]?.slice(-2).map(l=>l.english).join(" ") || "";
           const next=polishedScenes[i+1]?.slice(0,2).map(l=>l.english).join(" ") || "";
           let output;
           try {
-            output = await this.translator.polishScene(scene, data.storyContext, previous, next);
+            output = await this.translator.polishScene(scene, data.storyContext, previous, next, signal);
           } catch (error) {
             if (!["SUBTITLE_NOT_ENGLISH", "TRANSLATION_INVALID_OUTPUT"].includes(error.code)) throw error;
             output = scene.map(line => ({id: line.id, translation: line.english}));
@@ -280,11 +359,11 @@ export class Subtitles {
           saveJson(checkpoint,data);
         }
         completed+=scene.length;
-        job.subtitles.done=data.cues.length+completed;this.library.save();
+        state.done=data.cues.length+completed;this.library.save();
       }
       const embeddedCount=data.cues.filter(c=>c.source === "embedded").length;
       if(embeddedCount!==embedded.segments.length)throw Error("Embedded subtitle coverage is incomplete; output was not published.");
-      job.subtitles.coverage={embedded:embeddedCount,translated:data.cues.filter(c=>isEnglishSubtitle(c.english)).length,total:data.cues.length,omitted:data.cues.filter(c=>c.omitted).length};
+      state.coverage={embedded:embeddedCount,translated:data.cues.filter(c=>isEnglishSubtitle(c.english)).length,total:data.cues.length,omitted:data.cues.filter(c=>c.omitted).length};
       const unclear = data.cues.filter(c => c.english === "[unclear]").length;
       if (unclear) warnings.push(`${unclear} subtitle ${unclear === 1 ? "line is" : "lines are"} marked [unclear] because a translation could not be recovered.`);
       if (data.cues.some(c => c.usedDraft)) warnings.push("Some scenes kept their English translation because the wording pass returned invalid output.");
@@ -293,17 +372,25 @@ export class Subtitles {
       fs.writeFileSync(target+".tmp",text); fs.renameSync(target+".tmp",target);
       fs.writeFileSync(path.join(dir,"english.srt.tmp"),srt(data.cues));
       fs.renameSync(path.join(dir,"english.srt.tmp"),path.join(dir,"english.srt"));
-      job.subtitles.status = "complete";
-      job.subtitles.completedAt = Date.now();
-      job.subtitles.version = subtitleVersion;
-      job.subtitles.contextReset = contextReset;
+      state.status = "complete";
+      state.completedAt = Date.now();
+      state.version = subtitleVersion;
+      state.contextReset = contextReset;
+      delete state.previous;
+      delete state.recheck;
     } catch(e) {
-      if (exists()) {job.subtitles.status = "failed"; job.subtitles.error = e.message;}
+      if (exists()) {state.status = "failed"; state.error = e.message;}
     } finally {
       this.active = null;
       this.process = null;
-      if (exists() && job.subtitles.rebuildContext) {
-        job.subtitles = { status: "queued", done: 0, manual: true };
+      this.controller = null;
+      if (!signal.aborted && this.library.jobs.includes(job)) {
+        if (running.includes(state.status)) {
+          state.status = "failed";
+          state.error = fs.existsSync(input) ? "Subtitle generation stopped unexpectedly. Retry subtitles."
+            : "The video file could not be found. Reconnect its drive and retry, or remove this episode from the queue.";
+        }
+        if (state.rebuildContext) job.subtitles = this.queued(job, "queued");
       }
       this.library.save();
     }

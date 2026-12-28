@@ -32,6 +32,7 @@ export function seriesList(jobs) {
       position: job.position || 0,
       duration: job.duration || 0,
       subtitles: job.subtitles?.status === "complete",
+      ...(job.subtitles?.status === "no-speech" && { noSpeech: true }),
       added: job.completed || job.created || 0,
     };
     // Keep one copy per episode: the newest download wins.

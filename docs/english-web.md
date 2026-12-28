@@ -130,6 +130,8 @@ The OCR pass tracks recurring text across the episode before assembling caption 
 
 Open a saved show and choose **Rebuild subtitles for this show**, or use **Rebuild show subtitles** on its Favorites card. One request queues every downloaded or currently queued episode for that source and show. The **Subtitles** tab shows pending, active, paused, and failed jobs with progress and retry controls. An episode that is still downloading waits for the local file before subtitle generation starts.
 
+**Remove** takes an episode out of the subtitle queue, even while it is being processed. **Remove failed** and **Remove all** do the same for several at once. The videos are kept, and removing a rebuild keeps the earlier finished subtitles. A video without speech or selectable subtitles finishes as "No speech found" and leaves the queue by itself. Use **Create English subtitles** in Downloads to try it again.
+
 **Browse tags** uses a source's own tag directory when provided. Otherwise it builds a local tag index from all pages exposed by the source's main catalog. You can also scan for additional tags alongside the source's directory. Indexes are saved separately per source. The panel shows scan progress and any coverage limits. Switching sources can pause an in-progress scan. Return to the original source and open Browse tags again to resume.
 
 Use **Reset subtitle context and rebuild** on a Favorites card or show page to start fresh for that show. The worker ignores earlier continuity notes from before the reset and rebuilds the queued episodes from saved recognition data. It uses short notes and up to two nearby cues on either side of each line. Ready episodes of the same show run in episode order so new continuity notes can carry forward.
