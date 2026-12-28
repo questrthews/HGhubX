@@ -61,8 +61,16 @@ export async function catalog(input) {
   }
   return value;
 }
-export const playback = (id, ep, sourceId) => catalog({ action: "play", id, ep, sourceId });
-export async function resource(url, options = {}) {
+// `background` reads a download's own source, whether or not it is the active one.
+export async function downloadPlayback(id, ep, sourceId) {
+  const input = { action: "play", id, ep, sourceId, background: true };
+  try { return await catalog(input); }
+  // Changing sources closes the browser session some sites are read through. One more try starts a new one.
+  catch { await new Promise(resolve => setTimeout(resolve, 1000)); return catalog(input); }
+}
+// Names the source a download belongs to, so its requests don't follow the active source.
+const forDownload = (path, sourceId) => sourceId ? `${path}&dl=${encodeURIComponent(sourceId)}` : path;
+export async function resource(url, { sourceId, ...options } = {}) {
   let path;
   if (url.startsWith("/upstream/")) path = url.slice("/upstream".length);
   else {
@@ -70,7 +78,7 @@ export async function resource(url, options = {}) {
     if (u.origin === "http://library.invalid" && u.pathname.startsWith("/upstream/")) path = u.pathname.slice("/upstream".length) + u.search;
     else path = `/${hls.has(url) || /\.m3u8(?:\?|$)/i.test(url) ? "hls" : "seg"}?u=${encodeURIComponent(url)}`;
   }
-  return bridge(path, options);
+  return bridge(forDownload(path, sourceId), options);
 }
 export function segmentPath(url) {
   if (url.startsWith("/upstream/seg?")) return url.slice("/upstream".length);
@@ -89,8 +97,8 @@ export function streamSegment(path, { range, signal, method = "GET" } = {}) {
     req.end();
   });
 }
-export async function saveMP4(url, file, { signal, onChunk } = {}) {
-  const response = await streamSegment(segmentPath(url), { signal });
+export async function saveMP4(url, file, { signal, onChunk, sourceId } = {}) {
+  const response = await streamSegment(forDownload(segmentPath(url), sourceId), { signal });
   if (response.statusCode !== 200) { response.destroy(); throw Error("The source could not provide a complete video file"); }
   const monitor = new Transform({ transform(chunk, encoding, callback) {
     try { onChunk?.(chunk); callback(null, chunk); } catch (e) { callback(e); }

@@ -8,7 +8,7 @@ import os from "node:os";
 import crypto from "node:crypto";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
-import { catalog as sourceCatalog, playback, resource, bridge, isHLS, segmentPath, streamSegment, saveMP4 } from "./catalog.mjs";
+import { catalog as sourceCatalog, downloadPlayback, resource, bridge, isHLS, segmentPath, streamSegment, saveMP4 } from "./catalog.mjs";
 import { request } from "./network.mjs";
 import { Library } from "./library.mjs";
 import { Translator } from "./translation.mjs";
@@ -120,7 +120,7 @@ const episodeChecks = new EpisodeChecks(dir, {
 setInterval(() => void episodeChecks.tick(), 60000).unref();
 setInterval(() => {
   void batches.tick().catch(() => {});
-  void library.pump(playback).catch(() => {});
+  void library.pump(downloadPlayback).catch(() => {});
   void mediaFolder.tick(subtitles.active).catch(() => {});
   void subtitles.tick().catch(() => {});
   void tiklock.tick();
@@ -339,7 +339,10 @@ async function handler(req, res) {
             if (result.results.some(r => r.status === "added")) profiles.inspectMissing(await sourceCatalog({ action: "sources" }));
             return json(res, 200, result);
           }
-          if (library.active || library.jobs.some(j=>j.status === "queued") || batches.items.some(b=>b.status === "queued")) throw Error("Finish or cancel queued downloads and stop the batch before changing sources");
+          // Downloads name their own source, so they keep running. An older Windows app can't do that.
+          if ((library.active || library.jobs.some(j=>j.status === "queued") || batches.items.some(b=>b.status === "queued"))
+            && !(await sourceCatalog({ action: "sources" })).backgroundDownloads)
+            throw Error("Finish or cancel queued downloads and stop the batch before changing sources");
           return json(res, 200, await sourceCatalog(a));
         }
         return json(res, 405, { error: "Method not allowed" });
@@ -485,10 +488,14 @@ async function handler(req, res) {
         if (req.method === "POST") {
           const a = await body(req);
           const sources = await sourceCatalog({ action: "sources" });
-          if (!sources.activeSourceId) throw Error("Activate a source before downloading");
-          if (a.sourceId && a.sourceId !== sources.activeSourceId) throw Error("Activate this download’s original source before retrying it.");
-          const j = library.add({ ...a, sourceId: sources.activeSourceId, convertToHevc: state.convertToHevc });
-          void library.pump((id, ep, sourceId) => playback(id, ep, sourceId));
+          const sourceId = a.sourceId || sources.activeSourceId;
+          if (!sourceId) throw Error("Activate a source before downloading");
+          if (sourceId !== sources.activeSourceId) {
+            if (!sources.backgroundDownloads) throw Error("Activate this download’s original source before retrying it.");
+            if (!sources.sources?.some(s => s.id === sourceId)) throw Error("This download’s source is no longer installed. Add it again to retry.");
+          }
+          const j = library.add({ ...a, sourceId, convertToHevc: state.convertToHevc });
+          void library.pump(downloadPlayback);
           return json(res, 200, j);
         }
         if (req.method === "GET") return json(res, 200, library.jobs);

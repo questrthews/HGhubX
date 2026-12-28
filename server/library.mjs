@@ -168,6 +168,7 @@ export class Library {
       if (!url) throw Error("No stream is available for this episode. Sign in to the video service in Settings, or try another episode.");
       const get = async (u, max = 32 * 1024 * 1024) =>
         this.fetchResource(u, {
+          sourceId: j.sourceId,
           signal,
           max,
           onChunk: (c) => {
@@ -178,7 +179,7 @@ export class Library {
       let inputFile = "local.m3u8";
       if (/\.mp4(?:\?|$)/i.test(url) && this.fetchToFile) {
         inputFile = "source.mp4";
-        await this.fetchToFile(url, path.join(dir, inputFile), { signal, onChunk: c => { this.room(c.length); j.bytes += c.length; } });
+        await this.fetchToFile(url, path.join(dir, inputFile), { sourceId: j.sourceId, signal, onChunk: c => { this.room(c.length); j.bytes += c.length; } });
       } else {
       let response;
       try {

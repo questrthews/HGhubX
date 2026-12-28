@@ -2051,8 +2051,8 @@ mod download_scope_tests {
         });
         let mut inline = json!({
             "video_url": "",
-            "playlist": "#EXTM3U\n#EXTINF:4,\nhttps://cdn.scope.test/1.ts\n#EXT-X-ENDLIST\n",
-            "playlistBaseUrl": "https://cdn.scope.test/v/",
+            "playlist": "#EXTM3U\n#EXTINF:4,\nhttps://inline.scope.test/1.ts\n#EXT-X-ENDLIST\n",
+            "playlistBaseUrl": "https://inline.scope.test/v/",
         });
         crate::media_scope::run_sync(scope.clone(), || {
             register_play_info_media(&mut info);

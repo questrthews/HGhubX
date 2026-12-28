@@ -22,12 +22,12 @@ export class Batches {
     if(this.busy)return; this.busy=true;
     try {
       const sources=await this.catalog({action:"sources"});
-      for(const b of this.items) if(["queued","waiting-source"].includes(b.status)) b.status=b.sourceId===sources.activeSourceId?"queued":"waiting-source";
+      for(const b of this.items) if(["queued","waiting-source"].includes(b.status)) b.status=sources.backgroundDownloads || b.sourceId===sources.activeSourceId?"queued":"waiting-source";
       const b=this.items.find(b=>b.status==="queued");
       if(!b || this.library.jobs.filter(j=>j.status==="queued").length>=80)return;
       if(!b.episodes.length) {
         try {
-          const d=await this.catalog({action:"detail",id:b.ids[b.cursor],sourceId:b.sourceId});
+          const d=await this.catalog({action:"detail",id:b.ids[b.cursor],sourceId:b.sourceId,...(sources.backgroundDownloads && {background:true})});
           if(b.status!=="queued")return;
           if(!Array.isArray(d.episodes) || !d.episodes.length)throw Error("No episode list available");
           b.episodes=[...new Set(d.episodes.map(e=>e.ep_num))].filter(ep=>Number.isSafeInteger(ep)&&ep>0&&ep<=100000);
@@ -35,8 +35,8 @@ export class Batches {
           b.title=String(d.title||"Video "+b.ids[b.cursor]); b.next=0;
         } catch {b.errors.push({id:b.ids[b.cursor],error:"Could not read episode details. Requeue this title to retry."});b.cursor++;}
       }
-      // Recheck after the asynchronous detail request; never attach a different source.
-      if((await this.catalog({action:"sources"})).activeSourceId!==b.sourceId)return;
+      // An older Windows app reads only the active source. Recheck, so a different source is never attached.
+      if(!sources.backgroundDownloads && (await this.catalog({action:"sources"})).activeSourceId!==b.sourceId)return;
       for(let n=0;n<20 && b.next<b.episodes.length;n++) {
         if(b.status!=="queued")break;
         try {
