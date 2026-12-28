@@ -227,3 +227,12 @@ Claude (working from a cloud workspace with write access to `E:\Scripts\HBHubX`,
 - After a switch, the download in progress loses its read-ahead for the rest of that file, so it may run a little slower. The next one is normal.
 - **Checked:** `test:web` (52, including `server/source-switch.test.mjs`, which switches sources in the middle of a download with a stand-in for the Windows app), `test:web:browser`, the native tests, and a Windows type check. **Not checked:** real sources, or the new exe on Windows.
 - Branch `claude/project-thread-g5balk`, on top of the 3.10.0 merge (`claude/project-thread-42tbdv`).
+
+### Claude, December 28, 2026: updated to upstream 3.10.0
+
+- Jerry asked to bring the app up to date with the original (zxsos/HGhubX). Release **v3.10.0** (464bb9e) is merged on `claude/project-thread-42tbdv`, together with the source-change work above, the new-episode check and the subtitle fix. Start new work from this branch.
+- Upstream's `main` had a few unreleased commits after the release (its own media libraries and direct playback). They were left out on purpose; they come with the next release.
+- Conflicts: `src/index.css` and `src/features/settings/SourceQuickSwitcher.tsx`. Upstream still doesn't touch `server/` or `web/`.
+- **Playback cookies:** 3.10.0 captures a source's cookies while it answers a play request and marks the media address with `#hg-media-...`. The web bridge's `play` action now goes through `media_session::playback` too. Don't strip that ending, and match file extensions with `(?:[?#]|$)`.
+- **Installed at** `runtime.local\native\3.10.0-one-window`, selected in `runtime.local\settings.cmd`. **Going back:** close the app and run `start-web-3.9.3.cmd`.
+- **Checked:** type check, `test:web` (52), `test:web:browser` (2), home controls test, and the Windows release build. **Not checked:** the new exe on Windows, or real sources.
