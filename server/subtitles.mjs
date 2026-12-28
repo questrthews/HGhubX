@@ -4,7 +4,7 @@ import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { extractEmbedded, probeMedia } from "./embedded-subtitles.mjs";
-import { isEnglishSubtitle } from "./translation.mjs";
+import { inParallel, isEnglishSubtitle } from "./translation.mjs";
 import { prepareScript, scriptGroups } from "./script-layout.mjs";
 import { subtitleEvidence } from "./subtitle-evidence.mjs";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -42,6 +42,9 @@ export class Subtitles {
     this.active = null;
     this.work = null;
     this.controller = null;
+    this.children = new Set();
+    // The next episode's speech and on-screen text are read while the current one is translated.
+    this.ahead = null;
     this.contextFile = path.join(path.dirname(library.dir), "subtitle-context.json");
     this.contextResets = {};
     try { this.contextResets = readJson(this.contextFile) || {}; }
@@ -147,21 +150,32 @@ export class Subtitles {
       (!onlyFailed || job.subtitles.status === "failed")));
   }
 
+  // For when the whole app closes.
+  kill() {
+    for (const child of this.children) child.kill();
+  }
+
   // Resolves once the worker has let go of the files.
   async stop() {
     this.controller?.abort();
     await this.work;
   }
 
+  track(child) {
+    this.children.add(child);
+    child.on("exit", () => this.children.delete(child));
+    child.on("error", () => this.children.delete(child));
+  }
+
   run(script, args, { signal, limit = maxRecognitionMs } = {}) {
     return new Promise((resolve, reject) => {
       if (signal?.aborted) return reject(Error("Cancelled"));
       const child = spawn(this.python,[path.join(root,"scripts",script),...args],{windowsHide:true,stdio:"ignore"});
-      this.process = child;
+      this.children.add(child);
       let timedOut = false;
       const kill = () => child.kill();
       const timeout = setTimeout(() => { timedOut = true; kill(); }, limit);
-      const settle = () => {clearTimeout(timeout);signal?.removeEventListener("abort",kill);};
+      const settle = () => {this.children.delete(child);clearTimeout(timeout);signal?.removeEventListener("abort",kill);};
       signal?.addEventListener("abort",kill,{once:true});
       child.on("error",() => {settle();reject(Error("Could not start local recognition."));});
       child.on("exit",code => {
@@ -253,10 +267,10 @@ export class Subtitles {
         ocr = readJson(optical);
       } else {
         this.step(state, "reading-embedded");
-        if(!fs.existsSync(embeddedFile))saveJson(embeddedFile,await extractEmbedded(input,{ffmpeg:this.library.ffmpeg,ffprobe:this.library.ffprobe,signal,onProcess:child=>{this.process=child;}}));
+        if(!fs.existsSync(embeddedFile))saveJson(embeddedFile,await extractEmbedded(input,{ffmpeg:this.library.ffmpeg,ffprobe:this.library.ffprobe,signal,onProcess:child=>this.track(child)}));
         embedded=readJson(embeddedFile);
         if(embedded.unsupportedTracks)warnings.push("Some embedded subtitle tracks are images and cannot be extracted as text.");
-        const media = await probeMedia(input,{ffprobe:this.library.ffprobe,signal,onProcess:child=>{this.process=child;}});
+        const media = await probeMedia(input,{ffprobe:this.library.ffprobe,signal,onProcess:child=>this.track(child)});
         if (!exists()) return;
         const limit = recognitionLimit(media.duration);
         this.step(state, "transcribing");
@@ -405,7 +419,6 @@ export class Subtitles {
       this.endStep(state);
       state.endedAt = Date.now();
       this.active = null;
-      this.process = null;
       this.controller = null;
       if (!signal.aborted && this.library.jobs.includes(job)) {
         if (running.includes(state.status)) {
