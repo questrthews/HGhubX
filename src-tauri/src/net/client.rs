@@ -186,10 +186,12 @@ pub(crate) struct RequestScope {
 }
 
 pub(crate) fn request_scope() -> RequestScope {
+    if crate::media_scope::active() {
+        return crate::media_scope::request_scope();
+    }
     RequestScope {
         strict: network_policy::strict_security(),
-        // The generation follows the active line, which a download must outlive.
-        generation: if crate::media_scope::active() { u64::MAX } else { MEDIA_CONFIG_GENERATION.load(Ordering::Acquire) },
+        generation: MEDIA_CONFIG_GENERATION.load(Ordering::Acquire),
     }
 }
 pub(crate) fn transport_scope() -> u64 { LAST_TRANSPORT_FINGERPRINT.lock().ok().and_then(|g| *g).unwrap_or(0) }

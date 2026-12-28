@@ -166,7 +166,12 @@ async fn dispatch(app: &tauri::AppHandle, input: Value) -> Result<Value, String>
     let mut args = input.clone();
     args["kind"] = input.get("kind").cloned().unwrap_or(json!("video"));
     let state = app.state::<crate::api::Api>();
-    let mut result = state.source_call(method, args).await?;
+    // Playback goes through the media session so cookies the source just issued reach its media.
+    let mut result = if action == "play" {
+        crate::media_session::playback(&state.session, state.source_call(method, args)).await?
+    } else {
+        state.source_call(method, args).await?
+    };
     if source != crate::source::active_source_id() { return Err(crate::i18n_err::key("error.accountOrLineChanged")); }
     if action == "play" {
         crate::source::commands::normalize_play_info(&mut result);
@@ -185,7 +190,17 @@ async fn read_for_download(app: &tauri::AppHandle, action: &str, input: &Value) 
     let mut args = input.clone();
     args["kind"] = input.get("kind").cloned().unwrap_or(json!("video"));
     let session = Arc::clone(&app.state::<crate::api::Api>().session);
-    let (mut result, base) = crate::source::commands::read_source_for_download(&session, source_id, method, args).await?;
+    let mut base = String::new();
+    let read = async {
+        let (value, line) = crate::source::commands::read_source_for_download(&session, source_id, method, args).await?;
+        base = line;
+        Ok(value)
+    };
+    let mut result = if action == "play" {
+        crate::media_session::download_playback(&session, source_id, read).await?
+    } else {
+        read.await?
+    };
     if action == "play" {
         let scope = crate::media_scope::remember(source_id, base).ok_or_else(|| crate::i18n_err::key("error.sourceNotFound"))?;
         crate::source::commands::normalize_play_info(&mut result);

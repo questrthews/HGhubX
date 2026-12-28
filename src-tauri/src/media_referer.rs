@@ -70,6 +70,7 @@ impl StreamHeaders {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct ResolvedMediaHeaders {
+    session: Option<String>,
     pub referer: Option<String>,
     pub user_agent: Option<String>,
     pub origin: Option<String>,
@@ -81,6 +82,7 @@ pub(crate) struct ResolvedMediaHeaders {
 impl ResolvedMediaHeaders {
     pub(crate) fn from_referer(referer: Option<&str>) -> Self {
         Self {
+            session: None,
             referer: referer.map(str::to_owned),
             user_agent: None,
             origin: None,
@@ -92,6 +94,7 @@ impl ResolvedMediaHeaders {
 
     pub(crate) fn without_referer(&self) -> Self {
         Self {
+            session: self.session.clone(),
             referer: None,
             user_agent: self.user_agent.clone(),
             origin: self.origin.clone(),
@@ -101,11 +104,21 @@ impl ResolvedMediaHeaders {
         }
     }
 
+    // Cross-origin redirects must not restore the session on a later hop back.
+    pub(crate) fn redirect<'a>(headers: &mut std::borrow::Cow<'a, Self>, from: &url::Url, to: &url::Url) {
+        if headers.session.is_some() && from.origin() != to.origin() {
+            headers.to_mut().session = None;
+        }
+    }
+
     pub(crate) fn apply(
         &self,
         mut request: reqwest::RequestBuilder,
         target: &url::Url,
     ) -> reqwest::RequestBuilder {
+        if let Some(value) = self.session.as_deref().and_then(|id| crate::media_session::header(id, target)) {
+            request = request.header(reqwest::header::COOKIE, value);
+        }
         if self.identity_encoding {
             request = request.header(reqwest::header::ACCEPT_ENCODING, "identity");
         }
@@ -265,7 +278,9 @@ fn cache_key(base_origin: &str, host: &str) -> String {
 }
 
 fn url_cache_key(url: &str) -> String {
-    crate::media_scope::key(url.trim().split('#').next().unwrap_or("").to_string())
+    let url = url.trim();
+    let raw = if crate::media_session::tag(url).is_some() { url } else { url.split('#').next().unwrap_or("") };
+    crate::media_scope::key(raw.to_string())
 }
 
 fn host_cache_key(target: &url::Url) -> Option<String> {
@@ -564,7 +579,7 @@ fn is_valid_hex_token(token: &str) -> bool {
     token.len() == 32 && token.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-fn generate_inline_token() -> Option<String> {
+pub(crate) fn generate_inline_token() -> Option<String> {
     let mut raw = [0u8; 16];
     SystemRandom::new().fill(&mut raw).ok()?;
     let mut out = String::with_capacity(32);
@@ -1346,7 +1361,7 @@ fn ends_with_dot_suffix_ascii_icase(host: &str, suffix: &str) -> bool {
             && bytes[bytes.len() - sbytes.len()..].eq_ignore_ascii_case(sbytes))
 }
 
-fn strict_https_target_ok(target: &url::Url) -> bool {
+pub(crate) fn strict_https_target_ok(target: &url::Url) -> bool {
     if target.scheme() != "https"
         || !target.username().is_empty()
         || target.password().is_some()
@@ -1418,6 +1433,7 @@ fn resolve_image_headers_with_policy(
                     origin: None,
                     custom_referer: true,
                     image_allowed_origins: allowed,
+                    session: None,
                     identity_encoding: false,
                 };
             }
@@ -1427,6 +1443,7 @@ fn resolve_image_headers_with_policy(
                 origin: None,
                 custom_referer: false,
                 image_allowed_origins: allowed,
+                session: None,
                 identity_encoding: false,
             };
         }
@@ -1437,6 +1454,7 @@ fn resolve_image_headers_with_policy(
         origin: None,
         custom_referer: false,
         image_allowed_origins: None,
+        session: None,
         identity_encoding: false,
     }
 }
@@ -1484,6 +1502,7 @@ pub(crate) fn resolve_media_headers(
             origin: custom.and_then(|h| h.origin),
             custom_referer: true,
             image_allowed_origins: None,
+            session: crate::media_session::tag(url).map(str::to_owned),
             identity_encoding: false,
         };
     }
@@ -1493,6 +1512,7 @@ pub(crate) fn resolve_media_headers(
         origin: custom.and_then(|h| h.origin),
         custom_referer: false,
         image_allowed_origins: None,
+        session: crate::media_session::tag(url).map(str::to_owned),
         identity_encoding: false,
     }
 }
@@ -1757,6 +1777,7 @@ pub(crate) fn forget_no_referer(base_origin: &str, target: Option<&url::Url>) {
 /// Forget what the active source registered. Downloads keep their own entries:
 /// they must survive a source change, and expire by TTL instead.
 pub(crate) fn clear() {
+    crate::media_session::source_changed();
     let kept = |owner: &Option<String>| owner.as_deref().is_some_and(crate::media_scope::is_scoped);
     {
         let mut hosts = lock_hosts();

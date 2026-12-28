@@ -35,10 +35,12 @@ mod media_cenc;
 mod media_decrypt;
 mod media_dns;
 mod media_fetch;
+mod media_flv;
 mod media_prefetch;
 mod media_range;
 mod media_referer;
 mod media_scope;
+mod media_session;
 mod media_stats;
 mod media_unwrap;
 mod net;
@@ -235,6 +237,24 @@ fn system_theme() -> Option<String> {
         ohos_window::system_theme().map(str::to_owned)
     }
     #[cfg(not(target_env = "ohos"))]
+    {
+        None
+    }
+}
+
+/// 返回宿主原生系统粗体文字状态（iOS `UIAccessibilityIsBoldTextEnabled`、HarmonyOS `fontWeightScale`；
+/// Android 经 `__HG_ANDROID__.getFontWeightAdjustment()` 同步读取，桌面端无系统级全局粗体开关返回 `None`）。
+#[tauri::command]
+async fn system_bold_text() -> Option<bool> {
+    #[cfg(target_os = "ios")]
+    {
+        Some(ios_layout::system_bold_text())
+    }
+    #[cfg(target_env = "ohos")]
+    {
+        ohos_window::system_bold_text().await
+    }
+    #[cfg(not(any(target_os = "ios", target_env = "ohos")))]
     {
         None
     }
@@ -848,11 +868,12 @@ pub fn run() {
                 source::bind(&dir);
                 i18n_packs::bind(&dir);
                 let state: tauri::State<Api> = app.state();
-                state.session.bind_with_migration(
-                    dir,
-                    &source::installed_source_origins(),
-                    net::persisted_line_binding(),
-                );
+                state.session.bind_with_lazy_migration(dir, || {
+                    (
+                        source::installed_source_origins(),
+                        net::persisted_line_binding(),
+                    )
+                });
             }
             if let Ok(cache_dir) = app.path().app_cache_dir() {
                 playback_log::bind_export_dir(&cache_dir.join("exports"));
@@ -867,6 +888,7 @@ pub fn run() {
             #[cfg(target_os = "ios")]
             {
                 ios_layout::bind_file_open_app(app.handle().clone());
+                ios_layout::install_bold_text_observer(app.handle().clone());
                 ios_media_session::bind_app(app.handle().clone());
             }
             // macOS 主窗口在此创建：先按系统红绿灯尺寸算出居中位置（见 macos_titlebar.rs）
@@ -1002,9 +1024,12 @@ pub fn run() {
             api::platform::app_boot,
             source::overview::source_profiles,
             media_http_origin,
+            media_flv::media_flv_open,
+            media_flv::media_flv_close,
             media_stats::media_rx_bytes,
             set_back_intercept,
             system_theme,
+            system_bold_text,
             set_system_bar_theme,
             sync_app_theme,
             sync_window_surface_icon,
@@ -1145,6 +1170,8 @@ pub fn run() {
             source::commands::source_take_deep_link,
             source::browser_fetch::source_browser_fetch_complete,
             source::file_import::source_peek_file_import,
+            source::icon::source_icons_cached,
+            source::icon::source_icon_get,
             source::file_import::source_ack_file_import,
             source::lan::legacy::source_lan_push_start,
             source::lan::legacy::source_lan_push_stop,

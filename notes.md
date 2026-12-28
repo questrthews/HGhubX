@@ -215,3 +215,15 @@ Claude (working from a cloud workspace with write access to `E:\Scripts\HBHubX`,
 - Inside `server/subtitles.mjs`, the worker writes to its own `state` object, which is detached from the job once it's removed. Check `exists()` after every `await`.
 - **Checked:** `test:web` (50, with new `server/subtitles.test.mjs`), `test:web:browser` (2), and the page in Chromium with a stand-in recognizer. **Not checked:** real Whisper, OCR or Ollama on Jerry's PC.
 - Only `server/`, `web/`, `dist-web/`, `docs/` and `package.json` changed, so no new exe. Branch `claude/project-thread-gvdooh`, on top of `claude/project-thread-iqhd59`.
+
+### Claude, December 28, 2026: change sources while downloads run
+
+- Jerry asked to be able to change sources while something is downloading. The running download, everything queued, and batches now keep going from their own source. Downloads from another source can also be retried without switching back.
+- **How it works:** the web server marks a download's playback and episode-list lookups with `background: true`, and adds `dl=<source id>` to its media requests (`server/catalog.mjs`, `library.mjs`, `batches.mjs`). The Windows app (`web_bridge.rs`, `read_for_download`) then reads that source whether or not it's active, and runs its media requests inside a *download scope* (`src-tauri/src/media_scope.rs`).
+  - The scope supplies the source's own line (default `Referer`) and HLS unwrap rule. Playback headers, inline playlists, decryption keys and media cookies registered in a scope are kept when the active source changes (`media_referer::clear`, `media_session::source_changed`). They expire after 6 hours instead, or after 5 idle minutes for media cookies.
+  - Task-local state is lost in `tokio::spawn`. Wrap new spawned media work in `media_scope::inherit`.
+- **Needs the matching exe.** The app reports `backgroundDownloads: true` in its `sources` answer. With an older exe the server keeps the old "finish or cancel" message.
+- A site that needs verification can only be verified while its source is active. Such a download fails with that message. Activate the source, verify, then retry.
+- After a switch, the download in progress loses its read-ahead for the rest of that file, so it may run a little slower. The next one is normal.
+- **Checked:** `test:web` (52, including `server/source-switch.test.mjs`, which switches sources in the middle of a download with a stand-in for the Windows app), `test:web:browser`, the native tests, and a Windows type check. **Not checked:** real sources, or the new exe on Windows.
+- Branch `claude/project-thread-g5balk`, on top of the 3.10.0 merge (`claude/project-thread-42tbdv`).

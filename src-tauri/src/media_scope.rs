@@ -39,7 +39,7 @@ pub(crate) fn remember(source_id: &str, base: String) -> Option<Arc<MediaScope>>
     let hls_unwrap = pkg.manifest.media.as_ref()
         .and_then(|media| media.hls_unwrap.as_ref())
         .and_then(|cfg| crate::source::manifest::parse_hls_unwrap(cfg).ok());
-    let scope = Arc::new(MediaScope { owner: format!("{OWNER_PREFIX}{source_id}"), base, hls_unwrap });
+    let scope = Arc::new(MediaScope { owner: owner_of(source_id), base, hls_unwrap });
     KNOWN.lock().unwrap_or_else(|e| e.into_inner()).insert(source_id.to_string(), Arc::clone(&scope));
     Some(scope)
 }
@@ -73,6 +73,15 @@ pub(crate) fn inherit<F: Future>(work: F) -> impl Future<Output = F::Output> {
 
 pub(crate) fn active() -> bool {
     CURRENT.try_with(|_| ()).is_ok()
+}
+
+pub(crate) fn owner_of(source_id: &str) -> String {
+    format!("{OWNER_PREFIX}{source_id}")
+}
+
+/// The usual request generation follows the active line, which a download must outlive.
+pub(crate) fn request_scope() -> crate::net::RequestScope {
+    crate::net::RequestScope { strict: crate::network_policy::strict_security(), generation: u64::MAX }
 }
 
 /// Who owns media state registered now: the scoped download, or the active source.
@@ -109,5 +118,5 @@ pub(crate) fn hls_unwrap() -> Option<HlsUnwrapSpec> {
 
 #[cfg(test)]
 pub(crate) fn for_test(source_id: &str, base: &str) -> Arc<MediaScope> {
-    Arc::new(MediaScope { owner: format!("{OWNER_PREFIX}{source_id}"), base: base.into(), hls_unwrap: None })
+    Arc::new(MediaScope { owner: owner_of(source_id), base: base.into(), hls_unwrap: None })
 }
