@@ -197,10 +197,31 @@ export class Subtitles {
     await this.work;
   }
 
+  // Times each step on the job's own record: steps = [{ step, at, ms }], with no ms while it runs.
+  // startStep and endStep may overlap. step() is for work done one step at a time.
+  startStep(state, name) {
+    (state.steps ||= []).push({ step: name, at: Date.now() });
+  }
+  // Without a name, ends every step that is still running.
+  endStep(state, name) {
+    for (const entry of state.steps || [])
+      if (entry.ms === undefined && (!name || entry.step === name)) entry.ms = Date.now() - entry.at;
+  }
+  step(state, status) {
+    if (!state.steps?.some(entry => entry.step === status && entry.ms === undefined)) {
+      this.endStep(state);
+      this.startStep(state, status);
+    }
+    state.status = status;
+    this.library.save();
+  }
+
   async generate(job, signal, { captionRegion, previewSeconds } = {}) {
     // Removing the job from the queue replaces job.subtitles; this worker then only holds the old record.
     const state = job.subtitles;
     delete state.rebuildContext;
+    state.startedAt = Date.now();
+    state.steps = [];
     const contextReset = this.contextResets[this.contextKey(job.id, job.sourceId)];
     state.pipelineVersion = subtitleVersion;
     state.retryRevision = 1;
@@ -223,7 +244,7 @@ export class Subtitles {
       let speech = {segments:[]}, ocr = {segments:[]};
       let embedded = {segments:[]};
       if (captionRegion) {
-        state.status = "reading-subtitles"; this.library.save();
+        this.step(state, "reading-subtitles");
         if (!fs.existsSync(optical)) {
           const args = [input, optical, "--region", ...captionRegion.map(String)];
           if (previewSeconds) args.push("--seconds", String(previewSeconds));
@@ -231,14 +252,14 @@ export class Subtitles {
         }
         ocr = readJson(optical);
       } else {
-        state.status="reading-embedded";this.library.save();
+        this.step(state, "reading-embedded");
         if(!fs.existsSync(embeddedFile))saveJson(embeddedFile,await extractEmbedded(input,{ffmpeg:this.library.ffmpeg,ffprobe:this.library.ffprobe,signal,onProcess:child=>{this.process=child;}}));
         embedded=readJson(embeddedFile);
         if(embedded.unsupportedTracks)warnings.push("Some embedded subtitle tracks are images and cannot be extracted as text.");
         const media = await probeMedia(input,{ffprobe:this.library.ffprobe,signal,onProcess:child=>{this.process=child;}});
         if (!exists()) return;
         const limit = recognitionLimit(media.duration);
-        state.status = "transcribing"; this.library.save();
+        this.step(state, "transcribing");
         if (state.recheck) { fs.rmSync(transcript,{force:true}); delete state.recheck; }
         try {
           // Whisper reports an error for a file with no sound, which is really a video without speech.
@@ -256,7 +277,7 @@ export class Subtitles {
         if (!speech.segments.length && !embedded.segments.length) {
           return finishWithoutSpeech();
         }
-        state.status = "reading-subtitles"; this.library.save();
+        this.step(state, "reading-subtitles");
         try {
           if (fs.existsSync(optical)) {
             try { ocr = readJson(optical); } catch { /* Rebuild an unreadable OCR cache. */ }
@@ -300,7 +321,7 @@ export class Subtitles {
       state.warnings = warnings;
       state.evidence = {speech:speech.segments.length,ocr:ocr.segments.length,embedded:embedded.segments.length};
       if(typeof data.storyContext !== "string") {
-        state.status="reading-story";this.library.save();
+        this.step(state, "reading-story");
         data.storyContext=await this.translator.storyContext(data.cues,priorContinuity,signal);
         if(!exists())return;
         saveJson(checkpoint,data);
@@ -312,7 +333,7 @@ export class Subtitles {
       for (let i=0;i<data.cues.length;i++) {
         if (!exists()) return;
         const cue=data.cues[i];
-        state.status="reconciling";this.library.save();
+        this.step(state, "reconciling");
         if(!isEnglishSubtitle(cue.draft)) {
           if(cue.noise.forceOmit)cue.draft="[no dialogue]";
           else {
@@ -338,7 +359,7 @@ export class Subtitles {
         if(!exists())return;
         const scene=polishedScenes[i];
         if(!scene.every(l=>byId.get(l.id).polished && isEnglishSubtitle(byId.get(l.id).english))) {
-          state.status="polishing";this.library.save();
+          this.step(state, "polishing");
           const previous=polishedScenes[i-1]?.slice(-2).map(l=>l.english).join(" ") || "";
           const next=polishedScenes[i+1]?.slice(0,2).map(l=>l.english).join(" ") || "";
           let output;
@@ -381,6 +402,8 @@ export class Subtitles {
     } catch(e) {
       if (exists()) {state.status = "failed"; state.error = e.message;}
     } finally {
+      this.endStep(state);
+      state.endedAt = Date.now();
       this.active = null;
       this.process = null;
       this.controller = null;
