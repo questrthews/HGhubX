@@ -567,7 +567,7 @@ fn schedule_urls(
         let expected_epoch_run = Arc::clone(&expected_epoch);
         let done = Arc::new(AtomicBool::new(false));
         let done_run = Arc::clone(&done);
-        let join = handle.spawn(async move {
+        let join = handle.spawn(crate::media_scope::inherit(async move {
             let _guard = InFlightGuard {
                 url: task_url.clone(),
                 id: task_id,
@@ -595,7 +595,7 @@ fn schedule_urls(
                 return;
             }
             let _ = crate::media::load_segment_raw(&task_url).await;
-        });
+        }));
         let abort = join.abort_handle();
         let mut stale_to_abort: Option<AbortHandle> = None;
         {
@@ -686,7 +686,7 @@ fn schedule_single_master_child(
     let expected_epoch = Arc::new(AtomicU64::new(0));
     let done = Arc::new(AtomicBool::new(false));
     let done_run = Arc::clone(&done);
-    let join = handle.spawn(async move {
+    let join = handle.spawn(crate::media_scope::inherit(async move {
         let _guard = InFlightGuard {
             url: task_url.clone(),
             id: task_id,
@@ -703,7 +703,7 @@ fn schedule_single_master_child(
             return;
         }
         crate::media_range::prefetch_variant_playlist(&task_url, &prefix, clear_epoch, group_id, skip_init).await;
-    });
+    }));
     let abort = join.abort_handle();
     let mut stale_to_abort: Option<AbortHandle> = None;
     {

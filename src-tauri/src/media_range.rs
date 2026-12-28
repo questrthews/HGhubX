@@ -63,7 +63,7 @@ pub(crate) fn playlist_cache_scope_with(
 }
 
 pub(crate) fn playlist_cache_scope() -> PlaylistCacheScope {
-    playlist_cache_scope_with(crate::source::active_hls_unwrap())
+    playlist_cache_scope_with(crate::media_scope::hls_unwrap())
 }
 
 pub(crate) fn playlist_cache_key(scope: PlaylistCacheScope, prefix: &str, url: &str) -> String {
@@ -101,7 +101,7 @@ pub(crate) fn store_cached_playlist(
     let mut state = PL_CACHE.lock().unwrap_or_else(|e| e.into_inner());
     if PL_CACHE_GENERATION.load(Ordering::Acquire) == scope.generation
         && crate::net::request_scope() == scope.req_scope
-        && crate::source::active_hls_unwrap() == scope.hls_unwrap
+        && crate::media_scope::hls_unwrap() == scope.hls_unwrap
     {
         let len = arc.len();
         state.cache.insert(key, arc, len);
@@ -1956,7 +1956,7 @@ fn range_cache_scope_with(
 }
 
 fn range_cache_scope() -> RangeCacheScope {
-    range_cache_scope_with(crate::source::active_hls_unwrap())
+    range_cache_scope_with(crate::media_scope::hls_unwrap())
 }
 
 fn range_key_prefix(scope: RangeCacheScope, url: &str) -> String {
@@ -3013,7 +3013,7 @@ async fn fetch_range_once(
         return Err(RangeError::Retryable("NET_TIMEOUT".into()));
     }
     let attempt_timeout = remaining.min(Duration::from_secs(11));
-    let base_origin = base();
+    let base_origin = crate::media_scope::base();
     let initial_target = url::Url::parse(url).ok();
     let resolved =
         crate::media_referer::resolve_media_headers(&base_origin, url, initial_target.as_ref());
@@ -4104,7 +4104,7 @@ pub(crate) async fn serve_segment(
             None => respond_body(404, "text/plain", MediaBody::Static(b"not found"), "no-store"),
         };
     }
-    let hls_unwrap = crate::source::active_hls_unwrap();
+    let hls_unwrap = crate::media_scope::hls_unwrap();
     let pl_scope = playlist_cache_scope_with(hls_unwrap);
     let may_be_cached_pl =
         looks_like_playlist_url(url) || PL_CACHE_NON_EXT_COUNT.load(Ordering::Relaxed) > 0;
@@ -4802,7 +4802,7 @@ async fn open_stream_once(
         reqwest::Method::GET
     };
     let range_header = req_range.map(|r| r.header.as_str());
-    let base_origin = base();
+    let base_origin = crate::media_scope::base();
     let initial_target = url::Url::parse(url).ok();
     let resolved =
         crate::media_referer::resolve_media_headers(&base_origin, url, initial_target.as_ref());
@@ -5182,7 +5182,7 @@ pub(crate) async fn open_stream_segment(
     if target.is_empty() || preheat || crate::media_referer::is_inline_media_url(&target) {
         return StreamDecision::FallbackToBuffered;
     }
-    let hls_unwrap = crate::source::active_hls_unwrap();
+    let hls_unwrap = crate::media_scope::hls_unwrap();
     let unwrap_active = hls_unwrap.is_some();
     if let Some((ctype, bytes)) = get_cached_segment(&target, hls_unwrap) {
         let is_playlist = is_playlist_mime(Some(&ctype))

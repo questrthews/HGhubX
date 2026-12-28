@@ -2048,6 +2048,27 @@ fn is_origin_in_fixed(pkg: &super::manifest::SourcePackage, origin: &str) -> boo
     })
 }
 
+/// The line a source uses while another source is active.
+fn background_base(session: &crate::session::SessionStore, pkg: &SourcePackage) -> Option<String> {
+    let stored_origin = pkg
+        .manifest
+        .capabilities
+        .account
+        .then(|| session.stored_origin(&pkg.manifest.id))
+        .flatten();
+    stored_origin.or_else(|| {
+        pkg.manifest
+            .network
+            .origins
+            .iter()
+            .find(|entry| !super::manifest::is_wildcard_origin(entry))
+            .map(|entry| {
+                crate::net::normalize_base(entry)
+                    .unwrap_or_else(|| entry.trim_end_matches('/').to_string())
+            })
+    })
+}
+
 async fn invoke_source_read(
     session: &Arc<crate::session::SessionStore>,
     source_id: &str,
@@ -2078,23 +2099,7 @@ async fn invoke_source_read(
         };
         return invoke_active_with_interaction(method, input, token, None, false).await;
     }
-    let stored_origin = pkg
-        .manifest
-        .capabilities
-        .account
-        .then(|| session.stored_origin(sid))
-        .flatten();
-    let fixed_origin = pkg
-        .manifest
-        .network
-        .origins
-        .iter()
-        .find(|entry| !super::manifest::is_wildcard_origin(entry))
-        .map(|entry| {
-            crate::net::normalize_base(entry)
-                .unwrap_or_else(|| entry.trim_end_matches('/').to_string())
-        });
-    let base_override = stored_origin.clone().or(fixed_origin);
+    let base_override = background_base(session, &pkg);
     let auth_token = if pkg.manifest.capabilities.account {
         base_override.as_ref().and_then(|origin| {
             let trusted = !crate::network_policy::strict_security()
@@ -2114,6 +2119,30 @@ async fn invoke_source_read(
         Some(12),
     )
     .await
+}
+
+/// Read a source for a download, whether or not it is active, and return the line it used.
+/// If the user switches sources during the call, the answer may be cancelled or may come
+/// from the newly active source, so it is discarded and read again from the right one.
+pub(crate) async fn read_source_for_download(
+    session: &Arc<crate::session::SessionStore>,
+    source_id: &str,
+    method: &str,
+    input: Value,
+) -> Result<(Value, String), String> {
+    if active_source_id() == source_id {
+        let base = crate::net::base();
+        let result = invoke_source_read(session, source_id, method, input.clone(), false).await;
+        if active_source_id() == source_id {
+            return result.map(|value| (value, base));
+        }
+    }
+    let pkg = store_arc()
+        .get_package(source_id)
+        .ok_or_else(|| crate::i18n_err::key("error.sourceNotFound"))?;
+    let base = background_base(session, &pkg).unwrap_or_default();
+    let value = invoke_source_read(session, source_id, method, input, false).await?;
+    Ok((value, base))
 }
 
 #[tauri::command]

@@ -42,7 +42,7 @@ fn segment_scope_with(hls_unwrap: Option<crate::source::manifest::HlsUnwrapSpec>
 }
 
 fn segment_scope() -> SegmentScope {
-    segment_scope_with(crate::source::active_hls_unwrap())
+    segment_scope_with(crate::media_scope::hls_unwrap())
 }
 
 fn segment_cache_key(scope: SegmentScope, url: &str) -> String {
@@ -167,7 +167,7 @@ pub async fn load_segment(url: &str, hls_unwrap: Option<crate::source::manifest:
 }
 
 pub(crate) async fn load_segment_raw(url: &str) -> SegmentResult {
-    load_segment_raw_with_unwrap(url, crate::source::active_hls_unwrap()).await
+    load_segment_raw_with_unwrap(url, crate::media_scope::hls_unwrap()).await
 }
 
 pub(crate) async fn load_segment_raw_with_unwrap(

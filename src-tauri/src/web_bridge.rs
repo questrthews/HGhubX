@@ -81,37 +81,45 @@ async fn serve(mut stream: TcpStream, app: tauri::AppHandle, token: &str) -> Res
         stream.write_all(format!("HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).as_bytes()).await?;
         stream.write_all(&body).await?;
     } else if matches!(method, "GET" | "HEAD") {
-        let (path, query) = target.split_once('?').unwrap_or((target, ""));
-        if !matches!(path, "/img" | "/hls" | "/seg") { return Ok(()); }
-        let response = if path == "/seg" {
-            match crate::media_range::open_stream_segment(query, headers.get("range").copied(), method == "HEAD").await {
-                crate::media_range::StreamDecision::Stream(segment) => {
-                let mut response_head = format!("HTTP/1.1 {} OK\r\nConnection: close\r\nContent-Type: {}\r\n", segment.status.as_u16(), segment.mime);
-                if let Some(len) = segment.content_length { response_head.push_str(&format!("Content-Length: {len}\r\n")); }
-                if let Some(range) = &segment.content_range { response_head.push_str(&format!("Content-Range: {range}\r\n")); }
-                if segment.accept_ranges { response_head.push_str("Accept-Ranges: bytes\r\n"); }
-                response_head.push_str("\r\n");
-                crate::media_range::pump_stream_segment(&mut stream, response_head.as_bytes(), segment, method == "HEAD", false).await?;
-                return Ok(());
-                }
-                crate::media_range::StreamDecision::Buffered(response) => response,
-                crate::media_range::StreamDecision::FallbackToBuffered => crate::media::handle_body(path, query, "/upstream", headers.get("range").copied()).await,
-            }
-        } else {
-            crate::media::handle_body(path, query, "/upstream", headers.get("range").copied()).await
-        };
-        let (parts, body) = response.into_parts();
-        let mut response_head = format!("HTTP/1.1 {} OK\r\nConnection: close\r\n", parts.status.as_u16());
-        for (name, value) in &parts.headers {
-            if !matches!(name.as_str(), "content-length" | "connection" | "transfer-encoding" | "access-control-allow-origin") {
-                response_head.push_str(&format!("{}: {}\r\n", name, value.to_str()?));
-            }
-        }
-        response_head.push_str(&format!("Content-Length: {}\r\n\r\n", body.len()));
-        stream.write_all(response_head.as_bytes()).await?;
-        if method != "HEAD" { stream.write_all(body.as_slice()).await?; }
+        let query = target.split_once('?').map_or("", |(_, query)| query);
+        // Downloads name their source; everything else follows the active one.
+        let scope = crate::media_scope::from_query(query);
+        crate::media_scope::run(scope, serve_media(&mut stream, method, target, headers.get("range").copied())).await?;
     }
     stream.shutdown().await?;
+    Ok(())
+}
+
+async fn serve_media(stream: &mut TcpStream, method: &str, target: &str, range: Option<&str>) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    if !matches!(path, "/img" | "/hls" | "/seg") { return Ok(()); }
+    let response = if path == "/seg" {
+        match crate::media_range::open_stream_segment(query, range, method == "HEAD").await {
+            crate::media_range::StreamDecision::Stream(segment) => {
+            let mut response_head = format!("HTTP/1.1 {} OK\r\nConnection: close\r\nContent-Type: {}\r\n", segment.status.as_u16(), segment.mime);
+            if let Some(len) = segment.content_length { response_head.push_str(&format!("Content-Length: {len}\r\n")); }
+            if let Some(range) = &segment.content_range { response_head.push_str(&format!("Content-Range: {range}\r\n")); }
+            if segment.accept_ranges { response_head.push_str("Accept-Ranges: bytes\r\n"); }
+            response_head.push_str("\r\n");
+            crate::media_range::pump_stream_segment(stream, response_head.as_bytes(), segment, method == "HEAD", false).await?;
+            return Ok(());
+            }
+            crate::media_range::StreamDecision::Buffered(response) => response,
+            crate::media_range::StreamDecision::FallbackToBuffered => crate::media::handle_body(path, query, "/upstream", range).await,
+        }
+    } else {
+        crate::media::handle_body(path, query, "/upstream", range).await
+    };
+    let (parts, body) = response.into_parts();
+    let mut response_head = format!("HTTP/1.1 {} OK\r\nConnection: close\r\n", parts.status.as_u16());
+    for (name, value) in &parts.headers {
+        if !matches!(name.as_str(), "content-length" | "connection" | "transfer-encoding" | "access-control-allow-origin") {
+            response_head.push_str(&format!("{}: {}\r\n", name, value.to_str()?));
+        }
+    }
+    response_head.push_str(&format!("Content-Length: {}\r\n\r\n", body.len()));
+    stream.write_all(response_head.as_bytes()).await?;
+    if method != "HEAD" { stream.write_all(body.as_slice()).await?; }
     Ok(())
 }
 
@@ -135,13 +143,19 @@ async fn dispatch(app: &tauri::AppHandle, input: Value) -> Result<Value, String>
     if action == "sourceOverview" {
         return crate::source::overview::inspect(input["id"].as_str().unwrap_or("")).await;
     }
-    if action == "sources" { return serde_json::to_value(crate::source::commands::source_state().await?).map_err(|_| crate::i18n_err::key("error.webBridgeFailed")); }
+    if action == "sources" {
+        let mut state = serde_json::to_value(crate::source::commands::source_state().await?).map_err(|_| crate::i18n_err::key("error.webBridgeFailed"))?;
+        // Tells the web server that downloads can keep running after a source change.
+        state["backgroundDownloads"] = json!(true);
+        return Ok(state);
+    }
     if action == "sourceImport" {
         return serde_json::to_value(crate::source::commands::source_import(input["input"].as_str().unwrap_or("").to_string(), Some(false)).await?).map_err(|_| crate::i18n_err::key("error.webBridgeFailed"));
     }
     if action == "sourceActivate" {
         return serde_json::to_value(crate::source::commands::source_activate(app.clone(), input["id"].as_str().map(str::to_owned)).await?).map_err(|_| crate::i18n_err::key("error.webBridgeFailed"));
     }
+    if input["background"] == json!(true) { return read_for_download(app, action, &input).await; }
     let source = crate::source::active_source_id();
     if input["sourceId"].as_str() != Some(source.as_str()) { return Err(crate::i18n_err::key("error.accountOrLineChanged")); }
     let method = match action {
@@ -157,6 +171,25 @@ async fn dispatch(app: &tauri::AppHandle, input: Value) -> Result<Value, String>
     if action == "play" {
         crate::source::commands::normalize_play_info(&mut result);
         crate::media_referer::register_play_info_media(&mut result);
+    }
+    Ok(result)
+}
+
+/// Playback and episode lists for downloads, which may belong to a source that is not active.
+async fn read_for_download(app: &tauri::AppHandle, action: &str, input: &Value) -> Result<Value, String> {
+    let method = match action {
+        "detail" => "detail", "play" => "playback",
+        _ => return Err(crate::i18n_err::key("error.webCommandUnsupported")),
+    };
+    let source_id = input["sourceId"].as_str().unwrap_or("");
+    let mut args = input.clone();
+    args["kind"] = input.get("kind").cloned().unwrap_or(json!("video"));
+    let session = Arc::clone(&app.state::<crate::api::Api>().session);
+    let (mut result, base) = crate::source::commands::read_source_for_download(&session, source_id, method, args).await?;
+    if action == "play" {
+        let scope = crate::media_scope::remember(source_id, base).ok_or_else(|| crate::i18n_err::key("error.sourceNotFound"))?;
+        crate::source::commands::normalize_play_info(&mut result);
+        crate::media_scope::run_sync(scope, || crate::media_referer::register_play_info_media(&mut result));
     }
     Ok(result)
 }

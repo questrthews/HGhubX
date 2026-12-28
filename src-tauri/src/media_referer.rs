@@ -265,7 +265,7 @@ fn cache_key(base_origin: &str, host: &str) -> String {
 }
 
 fn url_cache_key(url: &str) -> String {
-    url.trim().split('#').next().unwrap_or("").to_string()
+    crate::media_scope::key(url.trim().split('#').next().unwrap_or("").to_string())
 }
 
 fn host_cache_key(target: &url::Url) -> Option<String> {
@@ -273,10 +273,10 @@ fn host_cache_key(target: &url::Url) -> Option<String> {
     if host.is_empty() {
         return None;
     }
-    Some(match target.port() {
+    Some(crate::media_scope::key(match target.port() {
         Some(port) => format!("{host}:{port}"),
         None => host,
-    })
+    }))
 }
 
 fn insert_bounded_headers(
@@ -296,7 +296,7 @@ fn insert_bounded_headers(
             map.remove(&oldest);
         }
     }
-    map.insert(key, (headers, now + STREAM_HEADERS_TTL));
+    map.insert(key, (headers, now + crate::media_scope::ttl(STREAM_HEADERS_TTL)));
     len.store(map.len(), Ordering::Release);
 }
 
@@ -477,7 +477,7 @@ pub(crate) fn is_registered_inline_playlist(url: &str) -> bool {
         return false;
     };
     let now = Instant::now();
-    let active_source = crate::source::active_source_id_opt();
+    let active_source = crate::media_scope::owner();
     let req_scope = crate::net::request_scope();
     let map = lock_inline_playlists();
     map.get(token).is_some_and(|entry| {
@@ -613,9 +613,9 @@ fn register_inline_playlist(text: String, base_url: Option<String>) -> Option<St
     let entry = InlinePlaylistEntry {
         text: Arc::new(text),
         base_url,
-        source_id: crate::source::active_source_id_opt(),
+        source_id: crate::media_scope::owner(),
         req_scope: crate::net::request_scope(),
-        expires_at: now + INLINE_MEDIA_TTL,
+        expires_at: now + crate::media_scope::ttl(INLINE_MEDIA_TTL),
         last_used: now,
         bytes,
     };
@@ -656,9 +656,9 @@ fn register_inline_key(
         bytes: Arc::new(key_bytes),
         iv,
         match_uri,
-        source_id: crate::source::active_source_id_opt(),
+        source_id: crate::media_scope::owner(),
         req_scope: crate::net::request_scope(),
-        expires_at: now + INLINE_MEDIA_TTL,
+        expires_at: now + crate::media_scope::ttl(INLINE_MEDIA_TTL),
         last_used: now,
     };
     let mut map = lock_inline_keys();
@@ -694,7 +694,7 @@ fn bind_stream_inline_keys(stream_url: &str, key_tokens: &[String]) {
             map.remove(&oldest);
         }
     }
-    map.insert(key, (key_tokens.to_vec(), now + INLINE_MEDIA_TTL));
+    map.insert(key, (key_tokens.to_vec(), now + crate::media_scope::ttl(INLINE_MEDIA_TTL)));
     STREAM_INLINE_KEYS_LEN.store(map.len(), Ordering::Release);
 }
 
@@ -714,7 +714,7 @@ fn unbind_stream_inline_keys(stream_url: &str) {
 pub(crate) fn resolve_inline_playlist(url: &str) -> Option<(Arc<String>, Option<String>)> {
     let token = extract_inline_playlist_token(url)?;
     let now = Instant::now();
-    let active_source = crate::source::active_source_id_opt();
+    let active_source = crate::media_scope::owner();
     let req_scope = crate::net::request_scope();
     let mut map = lock_inline_playlists();
     let entry = map.get_mut(token)?;
@@ -728,7 +728,7 @@ pub(crate) fn resolve_inline_playlist(url: &str) -> Option<(Arc<String>, Option<
 pub(crate) fn resolve_inline_key(url: &str) -> Option<Arc<Vec<u8>>> {
     let token = extract_inline_key_token(url)?;
     let now = Instant::now();
-    let active_source = crate::source::active_source_id_opt();
+    let active_source = crate::media_scope::owner();
     let req_scope = crate::net::request_scope();
     let mut map = lock_inline_keys();
     let entry = map.get_mut(token)?;
@@ -756,7 +756,7 @@ pub(crate) fn lookup_stream_inline_keys(playlist_url: &str) -> Vec<ScopedInlineK
     }) else {
         return Vec::new();
     };
-    let active_source = crate::source::active_source_id_opt();
+    let active_source = crate::media_scope::owner();
     let req_scope = crate::net::request_scope();
     let mut keys = lock_inline_keys();
     let mut out = Vec::with_capacity(tokens.len());
@@ -824,9 +824,9 @@ fn register_decrypt_plan(plan: Arc<crate::media_decrypt::StreamDecryptPlan>) -> 
     let now = Instant::now();
     let entry = StreamDecryptEntry {
         plan,
-        source_id: crate::source::active_source_id_opt(),
+        source_id: crate::media_scope::owner(),
         req_scope: crate::net::request_scope(),
-        expires_at: now + INLINE_MEDIA_TTL,
+        expires_at: now + crate::media_scope::ttl(INLINE_MEDIA_TTL),
         last_used: now,
     };
     let mut plans = lock_decrypt_plans();
@@ -863,7 +863,7 @@ fn bind_stream_decrypt_url(stream_url: &str, plan_id: u64, role: DecryptUrlRole)
             map.remove(&oldest);
         }
     }
-    map.insert(url_key, (plan_id, role, now + INLINE_MEDIA_TTL));
+    map.insert(url_key, (plan_id, role, now + crate::media_scope::ttl(INLINE_MEDIA_TTL)));
 }
 
 fn bind_stream_decrypt_segment(seg_url: &str, plan_id: u64) {
@@ -887,7 +887,7 @@ fn bind_stream_decrypt_segment(seg_url: &str, plan_id: u64) {
             }
         }
     }
-    map.insert(hash, (plan_id, now + INLINE_MEDIA_TTL));
+    map.insert(hash, (plan_id, now + crate::media_scope::ttl(INLINE_MEDIA_TTL)));
 }
 
 fn unbind_stream_decrypt_url(stream_url: &str) {
@@ -928,7 +928,7 @@ pub(crate) fn lookup_stream_decrypt_with_role(
             .map(|&(id, _)| (id, DecryptUrlRole::Segment))
     })?;
 
-    let active_source = crate::source::active_source_id_opt();
+    let active_source = crate::media_scope::owner();
     let req_scope = crate::net::request_scope();
     let mut plans = lock_decrypt_plans();
     let entry = plans.get_mut(&hit.0)?;
@@ -1754,7 +1754,10 @@ pub(crate) fn forget_no_referer(base_origin: &str, target: Option<&url::Url>) {
     }
 }
 
+/// Forget what the active source registered. Downloads keep their own entries:
+/// they must survive a source change, and expire by TTL instead.
 pub(crate) fn clear() {
+    let kept = |owner: &Option<String>| owner.as_deref().is_some_and(crate::media_scope::is_scoped);
     {
         let mut hosts = lock_hosts();
         hosts.clear();
@@ -1762,28 +1765,29 @@ pub(crate) fn clear() {
     }
     {
         let mut urls = lock_stream_urls();
-        urls.clear();
-        STREAM_HEADERS_BY_URL_LEN.store(0, Ordering::Release);
+        urls.retain(|key, _| crate::media_scope::is_scoped(key));
+        STREAM_HEADERS_BY_URL_LEN.store(urls.len(), Ordering::Release);
     }
     {
         let mut hosts = lock_stream_hosts();
-        hosts.clear();
-        STREAM_HEADERS_BY_HOST_LEN.store(0, Ordering::Release);
+        hosts.retain(|key, _| crate::media_scope::is_scoped(key));
+        STREAM_HEADERS_BY_HOST_LEN.store(hosts.len(), Ordering::Release);
     }
-    lock_inline_playlists().clear();
-    lock_inline_keys().clear();
+    lock_inline_playlists().retain(|_, entry| kept(&entry.source_id));
+    lock_inline_keys().retain(|_, entry| kept(&entry.source_id));
     {
         let mut keys = lock_stream_inline_keys();
-        keys.clear();
-        STREAM_INLINE_KEYS_LEN.store(0, Ordering::Release);
+        keys.retain(|key, _| crate::media_scope::is_scoped(key));
+        STREAM_INLINE_KEYS_LEN.store(keys.len(), Ordering::Release);
     }
-    {
+    let kept_plans: HashSet<u64> = {
         let mut plans = lock_decrypt_plans();
-        plans.clear();
-        STREAM_DECRYPT_LEN.store(0, Ordering::Release);
-    }
-    lock_decrypt_by_url().clear();
-    lock_decrypt_seg_index().clear();
+        plans.retain(|_, entry| kept(&entry.source_id));
+        STREAM_DECRYPT_LEN.store(plans.len(), Ordering::Release);
+        plans.keys().copied().collect()
+    };
+    lock_decrypt_by_url().retain(|_, (plan, _, _)| kept_plans.contains(plan));
+    lock_decrypt_seg_index().retain(|_, (plan, _)| kept_plans.contains(plan));
 }
 
 #[allow(dead_code)]
@@ -1899,7 +1903,7 @@ async fn get_with_fallback_inner(
 ) -> Result<reqwest::Response, String> {
     let base_origin = match base_origin_override {
         Some(origin) => origin.to_string(),
-        None => crate::net::base(),
+        None => crate::media_scope::base(),
     };
     let initial_target = url::Url::parse(url).ok();
     let mut resolved = if is_image {
@@ -2028,5 +2032,65 @@ mod stream_decrypt_bypass_tests {
         let child_url = "https://stream-bypass-test.example/child.m3u8";
         propagate_stream_decrypt_child(cenc_url, child_url, DecryptUrlRole::ChildPlaylist);
         assert!(should_bypass_stream_for_decrypt(child_url, false));
+    }
+}
+
+#[cfg(test)]
+mod download_scope_tests {
+    use super::*;
+
+    #[test]
+    fn downloads_keep_their_playback_state_when_the_active_source_changes() {
+        let scope = crate::media_scope::for_test("maccms.scope-a.test", "https://site-a.test");
+        let other = crate::media_scope::for_test("maccms.scope-b.test", "https://site-b.test");
+        let url = "https://cdn.scope.test/v/index.m3u8";
+        let target = url::Url::parse(url).ok();
+        let mut info = json!({
+            "video_url": url,
+            "headers": {"Referer": "https://player-a.test/"},
+        });
+        let mut inline = json!({
+            "video_url": "",
+            "playlist": "#EXTM3U\n#EXTINF:4,\nhttps://cdn.scope.test/1.ts\n#EXT-X-ENDLIST\n",
+            "playlistBaseUrl": "https://cdn.scope.test/v/",
+        });
+        crate::media_scope::run_sync(scope.clone(), || {
+            register_play_info_media(&mut info);
+            register_play_info_media(&mut inline);
+        });
+        let playlist = inline["video_url"].as_str().unwrap().to_string();
+        assert!(is_inline_playlist_url(&playlist));
+
+        clear(); // what activating another source does
+
+        crate::media_scope::run_sync(scope, || {
+            let headers = resolve_media_headers(&crate::media_scope::base(), url, target.as_ref());
+            assert_eq!(headers.referer.as_deref(), Some("https://player-a.test/"));
+            // Segments on the same host use the same headers.
+            let segment = "https://cdn.scope.test/v/1.ts";
+            let parsed = url::Url::parse(segment).ok();
+            assert_eq!(resolve_media_headers("", segment, parsed.as_ref()).referer.as_deref(), Some("https://player-a.test/"));
+            assert!(resolve_inline_playlist(&playlist).is_some());
+        });
+        // Neither the active source nor another download sees them.
+        assert!(lookup_stream_headers(url, target.as_ref()).is_none());
+        assert!(resolve_inline_playlist(&playlist).is_none());
+        crate::media_scope::run_sync(other, || {
+            assert!(resolve_inline_playlist(&playlist).is_none());
+            let headers = resolve_media_headers(&crate::media_scope::base(), url, target.as_ref());
+            assert_eq!(headers.referer.as_deref(), Some("https://site-b.test/"));
+        });
+    }
+
+    #[tokio::test]
+    async fn spawned_prefetch_work_keeps_the_download_scope() {
+        let scope = crate::media_scope::for_test("maccms.scope-c.test", "https://site-c.test");
+        let (inherited, plain) = crate::media_scope::run(Some(scope), async {
+            let inherited = tokio::spawn(crate::media_scope::inherit(async { crate::media_scope::base() }));
+            let plain = tokio::spawn(async { crate::media_scope::active() });
+            (inherited.await.unwrap(), plain.await.unwrap())
+        }).await;
+        assert_eq!(inherited, "https://site-c.test");
+        assert!(!plain);
     }
 }

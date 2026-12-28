@@ -38,6 +38,7 @@ mod media_fetch;
 mod media_prefetch;
 mod media_range;
 mod media_referer;
+mod media_scope;
 mod media_stats;
 mod media_unwrap;
 mod net;
