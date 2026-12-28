@@ -4,7 +4,7 @@ Snapshot from December 18, 2026. Start here when resuming the project on this Wi
 
 ## Checkout and Git
 
-- Active checkout is `E:\scripts\HBHubX\current` on `feature/english-web-library`. The earlier `C:\scripts\HBHubX` location and the copy under the Codex workspace are historical. The directory on disk is spelled `HBHubX`, while the repository and app are `HGhubX`.
+- Active checkout is `E:\Scripts\HGHubX\current` on `feature/english-web-library`. The earlier `C:\scripts\HBHubX` location and the copy under the Codex workspace are historical. The directory was spelled `HBHubX` until December 28, 2026. Older entries below may still use that name.
 - `origin` is [questrthews/HGhubX](https://github.com/questrthews/HGhubX) and `upstream` is [zxsos/HGhubX](https://github.com/zxsos/HGhubX). The initial work was in draft PR #1. The fork was detached and the PR may no longer exist. Verify GitHub state before relying on that PR as a backup.
 - Local HEAD was `6e3c8eb` (`feat(library): make subtitles optional and organize series in English`). `2191f4d` is the upstream merge in its history. The household edition migrated to upstream 3.8.2 plus newer upstream changes at the time. Check for later upstream work separately when requested.
 - The feature branch has substantial local edits. Run `git status --short`, `git diff`, and `git ls-files --others --exclude-standard` before updating or creating a worktree. The tracked edits cover the web frontend, server, subtitle pipeline, and docs. Untracked application files at handoff were `server/catalog-tags.mjs`, `server/web-source-groups.mjs`, `scripts/subtitle-local.cmd`, and `scripts/subtitle-local.mjs`. This handoff is also local. A fresh clone alone will miss those changes. Preserve them and confirm what has actually been pushed before moving the project again.
@@ -12,7 +12,7 @@ Snapshot from December 18, 2026. Start here when resuming the project on this Wi
 
 ## Launch and build
 
-- Run `E:\scripts\HBHubX\start-web.cmd`, which delegates to `current\start-web.cmd`. The original Codex workspace also has an `outputs\Start-HGhubX.cmd` wrapper. The launcher loads `runtime.local\settings.cmd` and calls `scripts\start-english.mjs` to start the native Windows app and Node service together. The configured binary is `runtime.local\native\3.8.2\hghubx.exe`. If the native binary changes, check which binary the launcher actually selects.
+- Run `E:\Scripts\HGHubX\start-web.cmd`, which delegates to `current\start-web.cmd`. The original Codex workspace also has an `outputs\Start-HGhubX.cmd` wrapper. The launcher loads `runtime.local\settings.cmd` and calls `scripts\start-english.mjs` to start the native Windows app and Node service together. The configured binary is `runtime.local\native\3.8.2\hghubx.exe`. If the native binary changes, check which binary the launcher actually selects.
 - Use `http://127.0.0.1:17651` on Windows. Last known iPad LAN URL was `http://10.100.0.159:17651`. Check the Windows LAN IP if it changes. The launcher binds to `0.0.0.0` and password-free access is the user's preference on the trusted home LAN. Optional protection uses `HGHUB_REQUIRE_PASSWORD=1`. The native source bridge is loopback on `127.0.0.1:17652` and uses a per-launch credential. Keep that bridge private. See `src-tauri/src/web_bridge.rs`, `scripts/start-english.mjs`, and `server/index.mjs`.
 - Prerequisites include Node 22+, the repository's JS dependencies, FFmpeg/FFprobe, and the native binary. For subtitles, install `scripts/requirements-whisper.txt` in `runtime.local\whisper` as described in the guide. The Python environment and local Whisper model were already installed on this PC. Local OCR uses RapidOCR. Preserve the pinned dependencies when restoring the environment.
 - `npm run web:build` builds the English edition into `dist-web`. If Vite's config loader hits a filesystem permission problem, use `node node_modules/typescript/bin/tsc -p tsconfig.web.json` and `node node_modules/vite/bin/vite.js build --config vite.web.config.ts --configLoader runner`. Refresh the browser after a web build. Restart the launcher after backend or settings changes. The standalone subtitle command runs separately and needs no app restart.
@@ -46,7 +46,7 @@ Snapshot from December 18, 2026. Start here when resuming the project on this Wi
 Use `scripts/subtitle-local.cmd` to process a fixed rectangle of burned-in captions with local OCR and the configured translation and polish worker. It writes a sibling SRT. Start with a preview and tune the rectangle. It takes `left,top,right,bottom` percentages from the top-left and keeps matching job checkpoints in the Windows temporary directory. It refuses to overwrite an existing output. Full-run and preview filenames differ.
 
 ```powershell
-& "E:\scripts\HBHubX\current\scripts\subtitle-local.cmd" "E:\Tiktok\Tiktok\data\YouTube\videos\bewzvbAJuYw\video.mp4" --region 15,72,85,80 --preview-seconds 60
+& "E:\Scripts\HGHubX\current\scripts\subtitle-local.cmd" "E:\Tiktok\Tiktok\data\YouTube\videos\bewzvbAJuYw\video.mp4" --region 15,72,85,80 --preview-seconds 60
 ```
 
 - This two-hour portrait MP4 worked with the crop above. Omit `--preview-seconds 60` for the full run. In a short sample around 12:22, OCR matched the burned-in text and caught a caption missed by the user's Subtitle Edit WhisperXXL large-v2 export. `video.f251.srt` is the aligned comparison file. `video.en.vtt` had different dialogue at the same timestamp and was excluded.
@@ -198,3 +198,20 @@ Claude (working from a cloud workspace with write access to `E:\Scripts\HBHubX`,
 - Favorites saved in the Original app tab are a separate list and aren't included. That app has its own refresh on its favorites page.
 - **Checked:** `test:web` (39), `test:web:browser` (2), and the page in Chrome with a mocked source host. **Not checked:** real sites from Jerry's PC.
 - Only `server/`, `web/`, `dist-web/` and `package.json` changed, so no new exe is needed. Branch `claude/project-thread-iqhd59`, on top of `claude/project-thread-42tbdv`.
+
+### Claude, December 28, 2026: folder renamed to HGHubX
+
+- Jerry renamed `E:\Scripts\HBHubX` to `E:\Scripts\HGHubX`. No app files needed editing: the launchers, `settings.cmd` and the server find files relative to the folder.
+- The old path remains in the Whisper Python environment's `pyvenv.cfg` and `activate` scripts, and in old Rust build output. The app runs `runtime.local\whisper\Scripts\python.exe` directly, so it isn't expected to be affected. To install packages there, use `python.exe -m pip`, not `pip.exe`, which may still point to the old path.
+- **Not checked:** subtitle generation since the rename, and anything outside this folder that may use the old path, such as desktop shortcuts or the Codex `outputs\Start-HGhubX.cmd` wrapper.
+
+### Claude, December 28, 2026: subtitle queue can't get stuck
+
+- Jerry reported a video without speech that stayed in the subtitle queue with no way to remove it. It was recorded as a failure, and Retry reused the same empty transcript, so it failed again every time.
+- **No speech is now a finished state** (`subtitles.status = "no-speech"`), not an error. This also covers videos with no audio track. These leave the queue, show "No speech found" in Downloads, and don't count as missing subtitles in the Library sort. Old failures of this kind are converted when the server starts. Asking again from Downloads listens again from scratch.
+- **Every queue entry has a Remove button**, including the one being worked on, plus "Remove failed" and "Remove all". API: `DELETE /api/subtitles/<key>` and `DELETE /api/subtitle-queue[?only=failed]`. Videos are kept. Removing a rebuild brings back the earlier finished subtitles.
+- Removing the active job kills recognition or abandons the translation request, then the next episode starts. Deleting a download that is having subtitles made now stops them first instead of being refused.
+- **Other ways it could stick, fixed too:** a missing video file left the entry "in progress" until restart; an invalid recorded media path stopped the whole queue; subtitles waited forever for a download that had failed or been cancelled; and one stuck recognition could hold the queue for 4 hours (now 30 minutes plus 8 times the video's length, 4 hours at most).
+- Inside `server/subtitles.mjs`, the worker writes to its own `state` object, which is detached from the job once it's removed. Check `exists()` after every `await`.
+- **Checked:** `test:web` (50, with new `server/subtitles.test.mjs`), `test:web:browser` (2), and the page in Chromium with a stand-in recognizer. **Not checked:** real Whisper, OCR or Ollama on Jerry's PC.
+- Only `server/`, `web/`, `dist-web/`, `docs/` and `package.json` changed, so no new exe. Branch `claude/project-thread-gvdooh`, on top of `claude/project-thread-iqhd59`.

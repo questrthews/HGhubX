@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType }
 
 export type Episode = {
   key: string; ep: number; bytes: number; position: number; duration: number;
-  subtitles: boolean; added: number;
+  subtitles: boolean; noSpeech?: boolean; added: number;
 };
 export type Series = {
   key: string; sourceId: string; id: number; title: string; englishTitle: string;
@@ -28,7 +28,7 @@ const FILTERS: Record<string, [string, (s: Series) => boolean]> = {
   unwatched: ["Not started", (s) => s.watched === 0 && !s.lastWatched],
   started: ["In progress", (s) => (s.watched > 0 || !!s.lastWatched) && s.watched < s.episodes.length],
   finished: ["Finished", (s) => s.watched === s.episodes.length],
-  subtitles: ["Missing subtitles", (s) => s.episodes.some((e) => !e.subtitles)],
+  subtitles: ["Missing subtitles", (s) => s.episodes.some((e) => !e.subtitles && !e.noSpeech)],
 };
 const size = (s: Series) => s.episodes.reduce((n, e) => n + e.bytes, 0);
 const stored = (key: string, fallback: string, allowed: object) => {

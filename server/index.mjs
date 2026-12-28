@@ -454,6 +454,10 @@ async function handler(req, res) {
           throw Error("Choose a show before rebuilding its subtitles.");
         return json(res, 200, subtitles.requestSeries(id, sourceId, resetContext === true));
       }
+      if (u.pathname === "/api/subtitle-queue" && req.method === "DELETE") {
+        await subtitles.removeQueued(u.searchParams.get("only") === "failed");
+        return json(res, 200, library.jobs);
+      }
       const subtitleRequest = /^\/api\/subtitle-requests\/([a-f0-9-]+)$/.exec(u.pathname);
       if(subtitleRequest && req.method === "POST") {
         const job=library.jobs.find(j=>j.key===subtitleRequest[1]);
@@ -468,6 +472,11 @@ async function handler(req, res) {
         if(req.method==="POST") {
           if (job.status !== "complete") throw Error("Finish downloading this episode before generating subtitles.");
           const a=await body(req);return json(res,200,subtitles.request(job,a.regenerate === true));
+        }
+        if(req.method==="DELETE") {
+          if(job.subtitles?.status==="complete")throw Error("These subtitles are finished and no longer in the queue.");
+          await subtitles.remove([job]);
+          return json(res,200,job);
         }
         if(req.method==="GET" && job.subtitles?.status==="complete")return serveFile(req,res,path.join(library.dir,job.key,"english.vtt"),"text/vtt; charset=utf-8");
         return json(res,404,{error:"Subtitles are not ready"});
@@ -504,7 +513,11 @@ async function handler(req, res) {
           if (!Number.isFinite(a.position) || a.position < 0 || !Number.isFinite(a.duration) || a.duration < 0) throw Error("Invalid playback position");
           j.position = a.position; j.duration = a.duration; j.watchedAt = Date.now(); library.save();
         } else if (job[2] === "/cancel" && req.method === "POST") library.cancel(job[1]);
-        else if (!job[2] && req.method === "DELETE") { if(subtitles.active === job[1] || mediaFolder.active === job[1]) throw Error("Wait for subtitle or media organization before deleting this file."); library.remove(job[1]); }
+        else if (!job[2] && req.method === "DELETE") {
+          if (mediaFolder.active !== job[1] && subtitles.active === job[1]) await subtitles.stop();
+          if (mediaFolder.active === job[1]) throw Error("This file is being moved to the media folder. Try again in a moment.");
+          library.remove(job[1]);
+        }
         else return json(res, 405, { error: "Method not allowed" });
         return json(res, 200, { ok: true });
       }

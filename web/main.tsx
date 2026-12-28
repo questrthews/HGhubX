@@ -105,7 +105,7 @@ function tagNames(entries: unknown[]): string[] {
   return [...new Set(names)];
 }
 function subtitleStatus(status: string) {
-  return ({"reading-story":"Reading the full script for context","reading-embedded":"Reading existing subtitles","transcribing":"Recognizing speech","reading-subtitles":"Reading onscreen text","reconciling":"Translating and correcting","polishing":"Improving scene wording","waiting-download":"Waiting for download","paused":"Automatic generation paused","queued":"Queued","complete":"Ready","failed":"Needs retry"} as Record<string,string>)[status] || status;
+  return ({"reading-story":"Reading the full script for context","reading-embedded":"Reading existing subtitles","transcribing":"Recognizing speech","reading-subtitles":"Reading onscreen text","reconciling":"Translating and correcting","polishing":"Improving scene wording","waiting-download":"Waiting for download","paused":"Automatic generation paused","queued":"Queued","complete":"Ready","failed":"Needs retry","no-speech":"No speech found, so none were made"} as Record<string,string>)[status] || status;
 }
 function StorageSettings() {
   const [directory,setDirectory]=useState("");
@@ -367,7 +367,9 @@ function App() {
     .concat(jobs.filter(job => job.status === "queued"));
   const interrupted = jobs.filter(job => job.status === "failed" || job.status === "cancelled").reverse();
   const downloaded = jobs.filter(job => job.status === "complete");
-  const subtitleJobs = jobs.filter(job => job.subtitles && job.subtitles.status !== "complete");
+  const subtitleJobs = jobs.filter(job => job.subtitles && !["complete", "no-speech"].includes(job.subtitles.status));
+  const subtitleFailed = subtitleJobs.filter(job => job.subtitles!.status === "failed").length;
+  const silentEpisodes = jobs.filter(job => job.subtitles?.status === "no-speech").length;
   const subtitlePending = subtitleJobs.filter(job => !["failed", "paused"].includes(job.subtitles!.status)).length;
 
   function openQueue() {
@@ -729,6 +731,16 @@ function App() {
       setJobs(current => current.map(item => item.key === updated.key ? { ...item, subtitles: updated.subtitles } : item));
       setNotice("English subtitle generation requested");
     } catch (error) { tell(error); }
+  }
+  async function removeSubtitles(job: Job) {
+    try {
+      const updated = await api<Job>(`/api/subtitles/${job.key}`, undefined, "DELETE");
+      setJobs(current => current.map(item => item.key === updated.key ? { ...item, subtitles: updated.subtitles } : item));
+    } catch (error) { tell(error); }
+  }
+  async function clearSubtitles(onlyFailed: boolean) {
+    try { setJobs(await api<Job[]>(`/api/subtitle-queue${onlyFailed ? "?only=failed" : ""}`, undefined, "DELETE")); }
+    catch (error) { tell(error); }
   }
   async function rebuildShowSubtitles(id: number, resetContext = false) {
     try {
@@ -1344,6 +1356,16 @@ function App() {
             <>
               <h1>Subtitle queue</h1>
               {!subtitleJobs.length && <p>No pending subtitle jobs.</p>}
+              {subtitleJobs.length > 0 && <>
+                <p className="muted">Removing an episode here only stops its subtitles. The video stays in Downloads.</p>
+                <div className="toolbar">
+                  {subtitleFailed > 0 && <button onClick={() => void clearSubtitles(true)}>Remove failed ({subtitleFailed})</button>}
+                  <button onClick={() => {
+                    if (confirm(`Remove all ${subtitleJobs.length} from the subtitle queue? The videos are kept.`)) void clearSubtitles(false);
+                  }}>Remove all</button>
+                </div>
+              </>}
+              {silentEpisodes > 0 && <p className="muted">No speech was found in {silentEpisodes} downloaded episode{silentEpisodes === 1 ? "" : "s"}, so no subtitles were made. You can try again from Downloads.</p>}
               {subtitleJobs.map(job => {
                 const subtitles = job.subtitles!;
                 return (
@@ -1352,8 +1374,11 @@ function App() {
                     <p>Episode {job.ep} · {subtitleStatus(subtitles.status)}</p>
                     {!!subtitles.total && <progress aria-label="Subtitle progress" max={subtitles.total} value={subtitles.done || 0} />}
                     {subtitles.error && <p className="error">{subtitles.error}</p>}
-                    {job.status === "complete" && ["failed", "paused"].includes(subtitles.status) &&
-                      <button onClick={() => makeSubtitles(job, true)}>Retry subtitles</button>}
+                    <div className="toolbar">
+                      {job.status === "complete" && ["failed", "paused"].includes(subtitles.status) &&
+                        <button onClick={() => makeSubtitles(job, true)}>Retry subtitles</button>}
+                      <button aria-label={`Remove episode ${job.ep} of ${job.title} from the subtitle queue`} onClick={() => void removeSubtitles(job)}>Remove</button>
+                    </div>
                   </article>
                 );
               })}
