@@ -62,8 +62,8 @@ export function detailUrl(api, ids) {
 export class EpisodeChecks {
   // snapshot(): installed sources. jobs(): the download list. detail(sourceId, id): the host's
   // detail call, which only works for the active source. apiFor(source): a MacCMS API address.
-  constructor(dir, { snapshot, jobs, detail, apiFor, fetchJson, now = Date.now, every = EVERY }) {
-    Object.assign(this, { dir, snapshot, jobs, detail, apiFor, now, every });
+  constructor(dir, { snapshot, jobs, detail, apiFor, fetchJson, now = Date.now, every = EVERY, log = () => {} }) {
+    Object.assign(this, { dir, snapshot, jobs, detail, apiFor, now, every, log });
     this.file = path.join(dir, "episode-checks.json");
     this.fetchJson = fetchJson || (async url => {
       const r = await request(url, { headers: { Accept: "application/json" }, max: 16 * 1024 * 1024, timeoutMs: 15000 });
@@ -118,7 +118,10 @@ export class EpisodeChecks {
     if (!(count > 0)) return this.failed(show, "The site lists no playable episodes right now.");
     const r = this.record(show), now = this.now();
     if (r.seen === undefined) r.seen = count;
-    else if (count > (r.count || 0) && count > r.seen) r.updatedAt = now;
+    else if (count > (r.count || 0) && count > r.seen) {
+      r.updatedAt = now;
+      this.log("episodes", "done", `${count - r.seen} new episode${count - r.seen === 1 ? "" : "s"} online`, { title: String(title || r.title || show.title || ""), id: show.id, sourceId: show.source.id });
+    }
     Object.assign(r, { count, checkedAt: now, title: String(title || r.title || "").slice(0, 200), cover: String(cover || r.cover || "").slice(0, 2000) });
     delete r.error; delete r.waiting;
   }
@@ -189,9 +192,18 @@ export class EpisodeChecks {
         await Promise.all(Array.from({ length: PARALLEL }, async () => {
           for (let shows; (shows = queue.shift());) await this.checkSource(shows[0].source, shows);
         }));
-        if (!only) this.lastRun = this.now();
+        if (!only) {
+          this.lastRun = this.now();
+          const failed = wanted.filter(s => this.records[s.key]?.error).length;
+          if (wanted.length) this.log("episodes", "info", `Checked ${wanted.length} saved show${wanted.length === 1 ? "" : "s"} for new episodes${failed ? `, ${failed} could not be read` : ""}`);
+        }
         this.save();
-      } catch (e) { this.error = e?.message || String(e); }
+      } catch (e) {
+        const error = e?.message || String(e);
+        // The minute-by-minute check would repeat the same problem.
+        if (error !== this.lastError) this.log("episodes", "error", "New-episode check failed", { detail: error });
+        this.error = this.lastError = error;
+      }
       finally { this.running = null; }
     })();
     return this.running;

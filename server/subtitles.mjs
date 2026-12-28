@@ -42,6 +42,7 @@ export class Subtitles {
     this.active = null;
     this.work = null;
     this.controller = null;
+    this.paused = false;
     this.contextFile = path.join(path.dirname(library.dir), "subtitle-context.json");
     this.contextResets = {};
     try { this.contextResets = readJson(this.contextFile) || {}; }
@@ -92,6 +93,7 @@ export class Subtitles {
     for (const job of jobs) {
       this.queue(job, true);
       if (resetContext && job.key === this.active) job.subtitles.rebuildContext = true;
+      this.log("info", "Subtitles requested", job);
     }
     this.library.save();
     return jobs;
@@ -101,6 +103,7 @@ export class Subtitles {
     if (["failed", "cancelled"].includes(job.status)) throw Error("Retry the episode download first.");
     this.checkConfiguration();
     this.queue(job, regenerate);
+    this.log("info", "Subtitles requested", job);
     this.library.save();
     return job;
   }
@@ -134,12 +137,50 @@ export class Subtitles {
     for (const job of jobs) {
       if (!job.subtitles || job.subtitles.status === "complete") continue;
       if (job.key === this.active) stopped = true;
+      this.log("info", "Removed from the subtitle queue", job);
       const previous = job.subtitles.previous;
       if (previous) job.subtitles = previous;
       else delete job.subtitles;
     }
     this.library.save();
     if (stopped) await this.stop();
+  }
+
+  log(level, text, job, more) {
+    this.library.log?.("subtitles", level, text, { job, ...more });
+  }
+
+  // Episodes ready for subtitles, in the order they will be done: moved ones first, then show by
+  // show, each show in episode order.
+  waiting() {
+    const ready = this.library.jobs.filter(j => j.status === "complete" && !j.organizing && j.subtitles?.status === "queued");
+    const shows = new Map();
+    for (const job of ready) {
+      const key = this.contextKey(job.id, job.sourceId);
+      if (!shows.has(key)) shows.set(key, shows.size);
+    }
+    const show = job => shows.get(this.contextKey(job.id, job.sourceId));
+    return ready.sort((a, b) => (b.subtitles.priority || 0) - (a.subtitles.priority || 0) || show(a) - show(b) || a.ep - b.ep);
+  }
+
+  move(jobs, where) {
+    const others = this.library.jobs.filter(j => j.subtitles && !jobs.includes(j)).map(j => j.subtitles.priority || 0);
+    const priority = where === "next" ? Math.max(0, ...others) + 1 : Math.min(0, ...others) - 1;
+    for (const job of jobs) job.subtitles.priority = priority;
+    this.library.save();
+  }
+
+  // Stops the work in progress and returns it to the queue, ahead of the rest. Finished steps are kept on disk.
+  async putBack() {
+    const working = this.library.jobs.filter(j => running.includes(j.subtitles?.status) && j.subtitles.status !== "queued");
+    if (working.length) this.move(working, "next");
+    for (const job of working) {
+      job.subtitles = { ...job.subtitles, status: "queued" };
+      delete job.subtitles.steps;
+      delete job.subtitles.startedAt;
+    }
+    this.library.save();
+    await this.stop();
   }
 
   removeQueued(onlyFailed = false) {
@@ -182,15 +223,9 @@ export class Subtitles {
       else if (["failed", "cancelled"].includes(j.status)) { delete j.subtitles; dropped = true; }
     }
     if (dropped) this.library.save();
-    if (this.active) return;
-    const ready = this.library.jobs.filter(j => j.status === "complete" && !j.organizing && j.subtitles?.status === "queued");
-    const first = ready[0];
-    if (!first) return;
-    const key = this.contextKey(first.id, first.sourceId);
-    const job = ready.reduce((next, candidate) =>
-      this.contextKey(candidate.id, candidate.sourceId) === key && candidate.ep < next.ep ? candidate : next,
-      first,
-    );
+    if (this.active || this.paused) return;
+    const job = this.waiting()[0];
+    if (!job) return;
     this.active = job.key;
     this.controller = new AbortController();
     this.work = this.generate(job, this.controller.signal, options);
@@ -413,6 +448,15 @@ export class Subtitles {
           state.error = fs.existsSync(input) ? "Subtitle generation stopped unexpectedly. Retry subtitles."
             : "The video file could not be found. Reconnect its drive and retry, or remove this episode from the queue.";
         }
+        const outcome = state.status === "complete" ? ["done", "English subtitles ready"]
+          : state.status === noSpeech ? ["info", "No speech found, so no subtitles were made"]
+          : ["error", "Subtitles failed"];
+        this.log(...outcome, job, {
+          startedAt: state.startedAt, ms: state.endedAt - state.startedAt, steps: state.steps,
+          ...(state.status === "failed" && { detail: state.error }),
+          ...(state.status === "complete" && { lines: state.coverage?.total }),
+        });
+        delete state.priority;
         if (state.rebuildContext) job.subtitles = this.queued(job, "queued");
       }
       this.library.save();

@@ -67,8 +67,13 @@ export class TikLockExport {
     this.running = Promise.resolve()
       .then(() => this.englishTitles())
       .then((titles) => this.export(titles))
-      .then((result) => (this.last = { ...result, at: Date.now() }))
-      .catch((error) => { this.last = { error: error.message, at: Date.now() }; throw error; })
+      .then((result) => {
+        this.last = { ...result, at: Date.now() };
+        const problem = result.problems[0];
+        this.library.log?.("files", problem ? "error" : "info", `TikLock updated: ${result.series} shows, ${result.episodes} episodes`, problem && { detail: problem });
+        return this.last;
+      })
+      .catch((error) => { this.library.log?.("files", "error", "TikLock update failed", { detail: error.message }); this.last = { error: error.message, at: Date.now() }; throw error; })
       .finally(() => (this.running = null));
     return this.running;
   }

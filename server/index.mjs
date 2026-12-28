@@ -20,6 +20,8 @@ import { SourceProfiles } from "./source-profiles.mjs";
 import { MaccmsCategories, isMaccms, listUrl } from "./maccms-categories.mjs";
 import { addSources } from "./source-add.mjs";
 import { EpisodeChecks, stateFileFor } from "./episode-checks.mjs";
+import { Activity } from "./activity.mjs";
+import { Queues } from "./queues.mjs";
 import { WebSourceGroups } from "./web-source-groups.mjs";
 import { seriesList, thumbnail } from "./library-view.mjs";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -71,6 +73,11 @@ async function syncScope() {
   const sources = profiles.decorate(maccmsCategories.decorate(await sourceCatalog({ action: "sources" })));
   const id = sources.activeSourceId || "no-source";
   if (id !== scopeId) {
+    // The first one is only the source that was already active when the server started.
+    if (scopeId !== "legacy") {
+      const source = sources.sources?.find(s => s.id === id);
+      activity.add("sources", "info", source ? `Source changed to ${source.englishName || source.name || id}` : "No source is active");
+    }
     scopeId = id;
     stateFile = stateFileFor(dir, id);
     state = { ...defaults };
@@ -81,6 +88,8 @@ async function syncScope() {
 try {
   state = { ...state, ...JSON.parse(fs.readFileSync(stateFile, "utf8")) };
 } catch {}
+const activity = new Activity(dir);
+activity.add("app", "info", "HGhubX started");
 const translator = new Translator(dir);
 const categoryLabels = new CategoryLabels(dir, translator);
 const maccmsCategories = new MaccmsCategories(dir);
@@ -103,12 +112,16 @@ const library = new Library(path.join(dir, "downloads"), {
   fetchResource: resource,
   fetchToFile: saveMP4,
   automaticSubtitles: () => mediaFolder.automaticSubtitles,
+  log: activity.add,
 });
 const mediaFolder = new MediaFolder(dir, library, process.env, translator);
 const subtitles = new Subtitles(library, translator);
 const tiklock = new TikLockExport(dir, library, translator);
 process.once("exit", () => subtitles.process?.kill());
 const batches = new Batches(dir, library, sourceCatalog);
+const queues = new Queues(dir, {
+  library, subtitles, batches, activity, catalog: sourceCatalog, pump: () => void library.pump(downloadPlayback),
+});
 const catalogTags = new CatalogTags(dir, sourceCatalog);
 const webSourceGroups = new WebSourceGroups(dir);
 const episodeChecks = new EpisodeChecks(dir, {
@@ -116,6 +129,7 @@ const episodeChecks = new EpisodeChecks(dir, {
   jobs: () => library.jobs,
   detail: (sourceId, id) => sourceCatalog({ action: "detail", id, sourceId }),
   apiFor: source => maccmsCategories.apiFor(source),
+  log: activity.add,
 });
 setInterval(() => void episodeChecks.tick(), 60000).unref();
 setInterval(() => {
@@ -292,7 +306,11 @@ async function handler(req, res) {
         if(req.method === "POST") {
           const a = await body(req);
           if (a.directory !== undefined && mediaFolder.active) throw Error("Wait for the current file to finish moving before changing the media folder.");
+          const before = mediaFolder.settings();
           const settings = mediaFolder.configure(a.directory, a.automaticSubtitles);
+          if (settings.directory !== before.directory) activity.add("files", "info", `Media folder changed to ${settings.directory}`);
+          if (settings.automaticSubtitles !== before.automaticSubtitles)
+            activity.add("subtitles", "info", `Automatic subtitles turned ${settings.automaticSubtitles ? "on" : "off"}`);
           subtitles.syncAutomatic();
           return json(res, 200, settings);
         }
@@ -336,7 +354,9 @@ async function handler(req, res) {
             // Adding a new source does not change the active one, so downloads can keep running.
             const installed = (await sourceCatalog({ action: "sources" })).sources || [];
             const result = await addSources(a.input, { installed, importPackage: input => sourceCatalog({ action: "sourceImport", input }) });
-            if (result.results.some(r => r.status === "added")) profiles.inspectMissing(await sourceCatalog({ action: "sources" }));
+            const added = result.results.filter(r => r.status === "added").length;
+            if (added) activity.add("sources", "done", `${added} source${added === 1 ? "" : "s"} added`);
+            if (added) profiles.inspectMissing(await sourceCatalog({ action: "sources" }));
             return json(res, 200, result);
           }
           // Downloads name their own source, so they keep running. An older Windows app can't do that.
@@ -439,6 +459,21 @@ async function handler(req, res) {
           return json(res, 405, { error: "Method not allowed" });
         return json(res, 200, state);
       }
+      if (u.pathname === "/api/queue") {
+        if (req.method === "GET") return json(res, 200, queues.status());
+        if (req.method === "POST") return json(res, 200, await queues.apply(await body(req)));
+        return json(res, 405, { error: "Method not allowed" });
+      }
+      if (u.pathname === "/api/activity") {
+        if (req.method === "DELETE") { activity.clear(); return json(res, 200, { ok: true }); }
+        if (req.method !== "GET") return json(res, 405, { error: "Method not allowed" });
+        const q = u.searchParams;
+        return json(res, 200, activity.list({
+          area: q.get("area") || "", errors: q.get("errors") === "1",
+          before: q.get("before") ? number(q.get("before"), 1, Number.MAX_SAFE_INTEGER) : Infinity,
+          limit: number(q.get("limit"), 200, 6000),
+        }));
+      }
       if (u.pathname === "/api/download-batches") {
         if (req.method === "GET") return json(res,200,batches.items);
         if (req.method === "POST") {
@@ -494,7 +529,9 @@ async function handler(req, res) {
             if (!sources.backgroundDownloads) throw Error("Activate this download’s original source before retrying it.");
             if (!sources.sources?.some(s => s.id === sourceId)) throw Error("This download’s source is no longer installed. Add it again to retry.");
           }
+          const known = new Set(library.jobs);
           const j = library.add({ ...a, sourceId, convertToHevc: state.convertToHevc });
+          if (!known.has(j)) activity.add("downloads", "info", "Added to the download queue", { job: j });
           void library.pump(downloadPlayback);
           return json(res, 200, j);
         }

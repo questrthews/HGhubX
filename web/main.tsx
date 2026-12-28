@@ -12,6 +12,9 @@ import Sources from "./Sources";
 import { englishSourceName } from "../src/shared/model/sourceProfiles";
 import { glossaryTranslate } from "./glossary";
 import Library from "./Library";
+import Activity from "./Activity";
+import { DownloadQueue, SubtitleQueue, subtitleStatus, type QueueStatus, type Step } from "./Queues";
+import { duration, when } from "./when";
 import Updates, { type EpisodeChecks, type Show } from "./Updates";
 import { PlaybackSources, sourceFor } from "./playback";
 import "./style.css";
@@ -50,7 +53,11 @@ type Job = {
   bytes: number;
   error?: string;
   transcoded?: boolean;
-  subtitles?: {status: string; done?: number; total?: number; error?: string; warnings?: string[]; evidence?: {speech: number; ocr: number; embedded?: number}; coverage?: {embedded:number;translated:number;total:number;omitted?:number}; version?: number};
+  subtitles?: {status: string; done?: number; total?: number; error?: string; warnings?: string[]; evidence?: {speech: number; ocr: number; embedded?: number}; coverage?: {embedded:number;translated:number;total:number;omitted?:number}; version?: number; startedAt?: number; endedAt?: number; completedAt?: number; steps?: Step[]};
+  created?: number;
+  started?: number;
+  ended?: number;
+  completed?: number;
   sourceId?: string;
   position?: number;
   duration?: number;
@@ -104,9 +111,6 @@ function tagNames(entries: unknown[]): string[] {
   });
   return [...new Set(names)];
 }
-function subtitleStatus(status: string) {
-  return ({"reading-story":"Reading the full script for context","reading-embedded":"Reading existing subtitles","transcribing":"Recognizing speech","reading-subtitles":"Reading onscreen text","reconciling":"Translating and correcting","polishing":"Improving scene wording","waiting-download":"Waiting for download","paused":"Automatic generation paused","queued":"Queued","complete":"Ready","failed":"Needs retry","no-speech":"No speech found, so none were made"} as Record<string,string>)[status] || status;
-}
 function StorageSettings() {
   const [directory,setDirectory]=useState("");
   const [internal,setInternal]=useState("");
@@ -155,85 +159,6 @@ function StorageSettings() {
     {internal && <p className="muted">Internal download staging and recognition checkpoints: {internal}</p>}
   </>;
 }
-type DownloadBatch = {
-  key: string;
-  status: string;
-  ids: number[];
-  cursor: number;
-  queued: number;
-  skipped: number;
-  errors: { id: number; error: string }[];
-  error?: string;
-};
-
-function batchIsPending(batch: DownloadBatch) {
-  return batch.status === "queued" || batch.status === "waiting-source";
-}
-
-function BatchStatus() {
-  const [items, setItems] = useState<DownloadBatch[] | null>(null);
-  const [error, setError] = useState("");
-  const [stopping, setStopping] = useState("");
-  useEffect(() => {
-    let alive = true;
-    async function refresh() {
-      try {
-        const next = await api<DownloadBatch[]>("/api/download-batches");
-        if (alive) { setItems(next); setError(""); }
-      } catch (e) {
-        if (alive) setError(e instanceof Error ? e.message : String(e));
-      }
-    }
-    void refresh();
-    const timer = setInterval(refresh, 3000);
-    return () => { alive = false; clearInterval(timer); };
-  }, []);
-
-  async function stop(batch: DownloadBatch) {
-    setStopping(batch.key);
-    try {
-      await api("/api/download-batches", { stop: batch.key });
-      setItems(await api<DownloadBatch[]>("/api/download-batches"));
-      setError("");
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setStopping("");
-    }
-  }
-
-  function row(batch: DownloadBatch) {
-    const label = batch.status === "waiting-source" ? "Waiting for its source"
-      : batch.status === "queued" ? "Preparing episodes"
-      : batch.status === "complete" ? "Queue prepared"
-      : batch.status === "complete-with-errors" ? "Queue prepared with errors"
-      : "Stopped adding episodes";
-    return <article className="job" key={batch.key}>
-      <p><strong>{label}</strong> · {batch.cursor}/{batch.ids.length} titles prepared · {batch.queued} episodes added · {batch.skipped} already in the library or queue</p>
-      {batch.errors.length > 0 && <p className="error">{batch.errors.length} titles could not be read. Queue those titles to retry.</p>}
-      {batch.error && <p className="error">{batch.error}</p>}
-      {batchIsPending(batch) && (
-        <button disabled={!!stopping} onClick={() => void stop(batch)}>Stop adding episodes</button>
-      )}
-    </article>;
-  }
-
-  const pending = items?.filter(batchIsPending) || [];
-  const history = items?.filter(batch => !batchIsPending(batch)).reverse() || [];
-  return <>
-    {error && <p className="error" role="alert">{error}</p>}
-    {!items && !error && <p role="status">Loading batches…</p>}
-    {pending.length > 0 && <section aria-label="Preparing download batches">
-      <h2>Preparing batches</h2>
-      {pending.map(row)}
-    </section>}
-    {history.length > 0 && <details>
-      <summary>Recent batches ({history.length})</summary>
-      {history.map(row)}
-    </details>}
-  </>;
-}
-
 // Translates one catalog string: built-in glossary first (instant, no provider
 // needed), then the configured provider. Returns the original while pending.
 function useTranslatedText(text: string) {
@@ -365,11 +290,8 @@ function App() {
   }, [loading, loadingMore, tab, detail, videos.length, pages]);
   const queue = jobs.filter(job => job.status === "downloading" || job.status === "converting")
     .concat(jobs.filter(job => job.status === "queued"));
-  const interrupted = jobs.filter(job => job.status === "failed" || job.status === "cancelled").reverse();
   const downloaded = jobs.filter(job => job.status === "complete");
   const subtitleJobs = jobs.filter(job => job.subtitles && !["complete", "no-speech"].includes(job.subtitles.status));
-  const subtitleFailed = subtitleJobs.filter(job => job.subtitles!.status === "failed").length;
-  const silentEpisodes = jobs.filter(job => job.subtitles?.status === "no-speech").length;
   const subtitlePending = subtitleJobs.filter(job => !["failed", "paused"].includes(job.subtitles!.status)).length;
 
   function openQueue() {
@@ -377,6 +299,16 @@ function App() {
     setDetail(null);
     setOffline(null);
     setPage(1);
+  }
+
+  const [queueStatus, setQueueStatus] = useState<QueueStatus>({});
+  async function changeQueue(input: object) {
+    try {
+      const result = await api<QueueStatus & { note?: string }>("/api/queue", input);
+      setQueueStatus(result);
+      if (result.note) setNotice(result.note);
+    } catch (error) { tell(error); }
+    setJobs(await api<Job[]>("/api/downloads").catch(() => jobs));
   }
 
   const [translate, setTranslate] = useState(
@@ -436,8 +368,10 @@ function App() {
           if (alive) setJobs(v);
         })
         .catch(tell);
-    refresh();
-    const timer = setInterval(refresh, 3000);
+    const refreshQueues = () => api<QueueStatus>("/api/queue").then((v) => { if (alive) setQueueStatus(v || {}); }).catch(() => {});
+    const refreshAll = () => { void refresh(); void refreshQueues(); };
+    refreshAll();
+    const timer = setInterval(refreshAll, 3000);
     return () => {
       alive = false;
       clearInterval(timer);
@@ -720,7 +654,7 @@ function App() {
   }
   async function startBatch(saved = false) {
     try {
-      const batch = await api<DownloadBatch>("/api/download-batches", saved ? {saved:true} : {id:detail?.id});
+      const batch = await api<{ ids: number[] }>("/api/download-batches", saved ? {saved:true} : {id:detail?.id});
       setNotice(saved ? `${batch.ids.length} saved ${batch.ids.length === 1 ? "title" : "titles"} in the batch queue` : "Whole series added to the batch queue");
       openQueue();
     } catch(e) {tell(e);}
@@ -731,16 +665,6 @@ function App() {
       setJobs(current => current.map(item => item.key === updated.key ? { ...item, subtitles: updated.subtitles } : item));
       setNotice("English subtitle generation requested");
     } catch (error) { tell(error); }
-  }
-  async function removeSubtitles(job: Job) {
-    try {
-      const updated = await api<Job>(`/api/subtitles/${job.key}`, undefined, "DELETE");
-      setJobs(current => current.map(item => item.key === updated.key ? { ...item, subtitles: updated.subtitles } : item));
-    } catch (error) { tell(error); }
-  }
-  async function clearSubtitles(onlyFailed: boolean) {
-    try { setJobs(await api<Job[]>(`/api/subtitle-queue${onlyFailed ? "?only=failed" : ""}`, undefined, "DELETE")); }
-    catch (error) { tell(error); }
   }
   async function rebuildShowSubtitles(id: number, resetContext = false) {
     try {
@@ -884,6 +808,7 @@ function App() {
               ["subtitles", subtitlePending ? `Subtitles (${subtitlePending})` : "Subtitles"],
               ["downloads", "Finished"],
             ] },
+            { key: "activity", label: "Activity", views: [["activity", "Activity"]] },
             { key: "settings", label: "Settings", views: [["settings", "Settings"]] },
           ];
           const current = groups.find((g) => g.views.some(([k]) => k === tab)) || groups[1];
@@ -1321,69 +1246,10 @@ function App() {
               )}
             </>
           )}
-          {tab === "queue" && (
-            <>
-              <h1>Download queue</h1>
-              <button disabled={!shared.favs.length} onClick={() => startBatch(true)}>Download all saved titles</button>
-              <p className="muted">Episodes download one at a time. Series and saved-title batches add episodes as space opens in the queue.</p>
-              {!queue.length && <p>No episodes are downloading or waiting to download.</p>}
-              {queue.map(j => (
-                <article className="job" key={j.key}>
-                  <Text as="h2" text={j.title} />
-                  <p>Episode {j.ep} · {j.quality === "auto" ? "best available" : j.quality} · {j.status} · {size(j.bytes)}</p>
-                  {j.status !== "queued" && <progress aria-label={`Episode ${j.ep} download progress`} max="100" value={j.progress} />}
-                  <button onClick={() => jobAction(j, "cancel")}>Cancel</button>
-                </article>
-              ))}
-              <BatchStatus />
-              {interrupted.length > 0 && <section>
-                <h2>Failed and cancelled</h2>
-                {interrupted.map(j => (
-                  <article className="job" key={j.key}>
-                    <Text as="h2" text={j.title} />
-                    <p>Episode {j.ep} · {j.status}</p>
-                    {j.error && <p className="error">{j.error}</p>}
-                    <div className="toolbar">
-                      <button onClick={() => jobAction(j, "retry")}>Retry</button>
-                      <button onClick={() => jobAction(j, "delete")}>Remove</button>
-                    </div>
-                  </article>
-                ))}
-              </section>}
-            </>
-          )}
-          {tab === "subtitles" && (
-            <>
-              <h1>Subtitle queue</h1>
-              {!subtitleJobs.length && <p>No pending subtitle jobs.</p>}
-              {subtitleJobs.length > 0 && <>
-                <p className="muted">Removing an episode here only stops its subtitles. The video stays in Downloads.</p>
-                <div className="toolbar">
-                  {subtitleFailed > 0 && <button onClick={() => void clearSubtitles(true)}>Remove failed ({subtitleFailed})</button>}
-                  <button onClick={() => {
-                    if (confirm(`Remove all ${subtitleJobs.length} from the subtitle queue? The videos are kept.`)) void clearSubtitles(false);
-                  }}>Remove all</button>
-                </div>
-              </>}
-              {silentEpisodes > 0 && <p className="muted">No speech was found in {silentEpisodes} downloaded episode{silentEpisodes === 1 ? "" : "s"}, so no subtitles were made. You can try again from Downloads.</p>}
-              {subtitleJobs.map(job => {
-                const subtitles = job.subtitles!;
-                return (
-                  <article className="job" key={job.key}>
-                    <Text as="h2" text={job.title} />
-                    <p>Episode {job.ep} · {subtitleStatus(subtitles.status)}</p>
-                    {!!subtitles.total && <progress aria-label="Subtitle progress" max={subtitles.total} value={subtitles.done || 0} />}
-                    {subtitles.error && <p className="error">{subtitles.error}</p>}
-                    <div className="toolbar">
-                      {job.status === "complete" && ["failed", "paused"].includes(subtitles.status) &&
-                        <button onClick={() => makeSubtitles(job, true)}>Retry subtitles</button>}
-                      <button aria-label={`Remove episode ${job.ep} of ${job.title} from the subtitle queue`} onClick={() => void removeSubtitles(job)}>Remove</button>
-                    </div>
-                  </article>
-                );
-              })}
-            </>
-          )}
+          {tab === "queue" && <DownloadQueue Title={Text} jobs={jobs} status={queueStatus} change={changeQueue}
+            savedTitles={shared.favs.length} onDownloadSaved={() => void startBatch(true)} />}
+          {tab === "subtitles" && <SubtitleQueue Title={Text} jobs={jobs} status={queueStatus} change={changeQueue} />}
+          {tab === "activity" && <Activity Title={Text} jobs={jobs} status={queueStatus} onError={tell} onOpen={setTab} />}
           {tab === "updates" && !detail && <Updates Title={Text} checks={checks} onOpen={openShow} onDownload={downloadNew}
             onCheck={() => void episodeChecks({ action: "check" })}
             onSeen={(show) => void episodeChecks(show ? { action: "seen", sourceId: show.sourceId, id: show.id } : { action: "seen", all: true })} />}
@@ -1403,6 +1269,8 @@ function App() {
                     Episode {j.ep} · {j.quality === "auto" ? "best available" : j.quality} · {j.status} · {size(j.bytes)}
                     {j.transcoded && " · converted to HEVC"}
                   </p>
+                  {!!j.completed && <p className="muted">Downloaded {when(j.completed)}{j.started ? ` · took ${duration(j.completed - j.started)}` : ""}
+                    {j.subtitles?.status === "complete" && !!j.subtitles.completedAt && ` · subtitles made ${when(j.subtitles.completedAt)}${j.subtitles.startedAt ? `, took ${duration(j.subtitles.completedAt - j.subtitles.startedAt)}` : ""}`}</p>}
                   {j.storageError && <p className="error">Media folder: {j.storageError}. Save the folder in Settings to retry.</p>}
                   {j.media && <p className="muted">Stored in {j.media.root} · {j.media.relative}</p>}
                   {j.subtitles && <p>English subtitles: {subtitleStatus(j.subtitles.status)}{j.subtitles.total ? ` · ${j.subtitles.done || 0}/${j.subtitles.total}` : ""}</p>}

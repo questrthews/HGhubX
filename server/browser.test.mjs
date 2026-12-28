@@ -185,7 +185,7 @@ test("English UI: responsive browsing, translation, favorites and selected episo
     assert.equal(jobs[1].ep, 2);
     await page.getByRole("button", { name: /^Downloads(?: \(\d+\))?$/ }).click();
     await page.getByRole("button", { name: /^Downloading(?: \(\d+\))?$/ }).click();
-    await page.getByText("Episode 2 · best available · queued").waitFor();
+    await page.getByText("Episodes 1–2 · 2 waiting").waitFor();
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole("button", { name: "Browse", exact: true }).click();
     await page.getByRole("heading", { name: "Discover" }).waitFor();
