@@ -152,7 +152,12 @@ async fn dispatch(app: &tauri::AppHandle, input: Value) -> Result<Value, String>
     let mut args = input.clone();
     args["kind"] = input.get("kind").cloned().unwrap_or(json!("video"));
     let state = app.state::<crate::api::Api>();
-    let mut result = state.source_call(method, args).await?;
+    // Playback goes through the media session so cookies the source just issued reach its media.
+    let mut result = if action == "play" {
+        crate::media_session::playback(&state.session, state.source_call(method, args)).await?
+    } else {
+        state.source_call(method, args).await?
+    };
     if source != crate::source::active_source_id() { return Err(crate::i18n_err::key("error.accountOrLineChanged")); }
     if action == "play" {
         crate::source::commands::normalize_play_info(&mut result);
